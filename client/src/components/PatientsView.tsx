@@ -4,11 +4,42 @@ import {
   AlertTriangle, Phone, Mail, User, ShieldAlert,
   Calendar, Camera, CheckCircle2, ChevronRight, Scale
 } from 'lucide-react';
-import { api } from '../services/api';
+import { api, getAuthorizedFileUrl } from '../services/api';
 import { generatePrescriptionPDF } from '../services/pdf';
-import type { Patient, Tutor, InventoryItem } from '../types';
+import { PreventiveCareSection } from './PreventiveCareSection';
+import { canCreateOrEditPatient, canCreateSOAP } from '../config/permissions';
+import {
+  formatChileanRut,
+  getRutCaretPosition,
+  isChileanRutInput,
+  normalizeChileanRut,
+} from '../utils/rut';
+import { clearZeroForEditing, restoreNumericDefault } from '../utils/numericInput';
+import type { Patient, Tutor, InventoryItem, UserRole } from '../types';
 
-export const PatientsView = () => {
+const createSoapForm = (userName: string) => ({
+  reason: '',
+  subjective: '',
+  objective_temp: '',
+  objective_heart_rate: '',
+  objective_respiratory_rate: '',
+  objective_mucous_membranes: '',
+  objective_general_exam: '',
+  assessment: '',
+  plan: '',
+  vet_name: userName,
+  prescriptions: [
+    { medication_name: '', dose: '', frequency_hours: '24', duration_days: '5', instructions: '', is_retained: false }
+  ],
+  selected_inventory_id: 0,
+});
+
+interface PatientsViewProps {
+  userRole: UserRole;
+  userName?: string;
+}
+
+export const PatientsView = ({ userRole, userName = '' }: PatientsViewProps) => {
   const [patients, setPatients] = useState<Patient[]>([]);
   const [tutors, setTutors] = useState<Tutor[]>([]);
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
@@ -30,7 +61,7 @@ export const PatientsView = () => {
     sex: 'Macho',
     birth_date: '',
     chip_number: '',
-    weight_kg: 0,
+    weight_kg: '',
     allergies: '',
     notes: '',
   });
@@ -46,30 +77,16 @@ export const PatientsView = () => {
   });
 
   // SOAP Record Form State
-  const [soapData, setSoapData] = useState({
-    reason: '',
-    subjective: '',
-    objective_weight: 0,
-    objective_temp: 38.5,
-    objective_heart_rate: 100,
-    objective_respiratory_rate: 24,
-    objective_mucous_membranes: 'Rosadas, húmedas, TLLC < 2 seg',
-    objective_general_exam: 'Linfonódulos palpables normales. Auscultación cardiopulmonar sin ruidos sobreagregados. Abdomen blando no doloroso.',
-    assessment: '',
-    plan: '',
-    vet_name: 'Dr. Médico Veterinario',
-    prescriptions: [
-      { medication_name: '', dose: '', frequency_hours: 24, duration_days: 5, instructions: '', is_retained: false }
-    ],
-    selected_inventory_id: 0,
-  });
+  const [soapData, setSoapData] = useState(() => createSoapForm(userName));
+  const [soapWeightInput, setSoapWeightInput] = useState('');
 
   const loadData = useCallback(async () => {
     try {
       setLoading(true);
+      const canManagePatients = canCreateOrEditPatient(userRole);
       const [pts, tuts, inv] = await Promise.all([
         api.getPatients(),
-        api.getTutors(),
+        canManagePatients ? api.getTutors() : Promise.resolve([] as Tutor[]),
         api.getInventory(),
       ]);
       setPatients(pts);
@@ -82,7 +99,7 @@ export const PatientsView = () => {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [userRole]);
 
   useEffect(() => {
     loadData();
@@ -92,10 +109,7 @@ export const PatientsView = () => {
     try {
       const detail = await api.getPatient(id);
       setPatientDetail(detail);
-      setSoapData(prev => ({
-        ...prev,
-        objective_weight: detail.weight_kg || 0,
-      }));
+      setSoapWeightInput(detail.weight_kg > 0 ? String(detail.weight_kg) : '');
     } catch (e) {
       console.error(e);
     }
@@ -106,6 +120,15 @@ export const PatientsView = () => {
       loadPatientDetail(selectedPatientId);
     }
   }, [selectedPatientId, loadPatientDetail]);
+
+  useEffect(() => {
+    const handleMobileSync = () => {
+      void loadData();
+      if (selectedPatientId) void loadPatientDetail(selectedPatientId);
+    };
+    window.addEventListener('appvet:mobile-sync-complete', handleMobileSync);
+    return () => window.removeEventListener('appvet:mobile-sync-complete', handleMobileSync);
+  }, [loadData, loadPatientDetail, selectedPatientId]);
 
   const filteredPatients = patients.filter(p => {
     const term = search.toLowerCase();
@@ -120,7 +143,7 @@ export const PatientsView = () => {
 
   // Fast Dosage Calculator based on weight
   const handleMedicationSelect = (medName: string, defaultMgPerKg: number, index: number) => {
-    const weight = soapData.objective_weight || patientDetail?.weight_kg || 1;
+    const weight = Number(soapWeightInput) || patientDetail?.weight_kg || 1;
     const calculatedMg = (weight * defaultMgPerKg).toFixed(1);
     const updated = [...soapData.prescriptions];
     updated[index] = {
@@ -149,6 +172,7 @@ export const PatientsView = () => {
       const created = await api.createPatient({
         ...newPatientData,
         tutor_id: tutorId,
+        weight_kg: Number(newPatientData.weight_kg) || 0,
       });
 
       setPatients([created, ...patients]);
@@ -163,7 +187,7 @@ export const PatientsView = () => {
         sex: 'Macho',
         birth_date: '',
         chip_number: '',
-        weight_kg: 0,
+        weight_kg: '',
         allergies: '',
         notes: '',
       });
@@ -186,20 +210,26 @@ export const PatientsView = () => {
         });
       }
 
-      const validPrescriptions = soapData.prescriptions.filter(p => p.medication_name.trim() !== '');
+      const validPrescriptions = soapData.prescriptions
+        .filter((prescription) => prescription.medication_name.trim() !== '')
+        .map((prescription) => ({
+          ...prescription,
+          frequency_hours: parseInt(prescription.frequency_hours, 10) || 24,
+          duration_days: parseInt(prescription.duration_days, 10) || 5,
+        }));
 
       const result = await api.createMedicalRecord(selectedPatientId, {
         reason: soapData.reason,
         subjective: soapData.subjective,
-        objective_weight: Number(soapData.objective_weight),
-        objective_temp: Number(soapData.objective_temp),
-        objective_heart_rate: Number(soapData.objective_heart_rate),
-        objective_respiratory_rate: Number(soapData.objective_respiratory_rate),
+        objective_weight: Number(soapWeightInput),
+        objective_temp: parseFloat(soapData.objective_temp) || 0,
+        objective_heart_rate: parseInt(soapData.objective_heart_rate, 10) || 0,
+        objective_respiratory_rate: parseInt(soapData.objective_respiratory_rate, 10) || 0,
         objective_mucous_membranes: soapData.objective_mucous_membranes,
         objective_general_exam: soapData.objective_general_exam,
         assessment: soapData.assessment,
         plan: soapData.plan,
-        vet_name: soapData.vet_name,
+        vet_name: soapData.vet_name || userName,
         prescriptions: validPrescriptions,
         inventory_deductions,
       });
@@ -210,6 +240,8 @@ export const PatientsView = () => {
       setInventory(updatedInv);
 
       setShowSoapModal(false);
+      setSoapData(createSoapForm(userName));
+      setSoapWeightInput('');
 
       // Offer PDF download if prescriptions were created
       if (result.prescriptions && result.prescriptions.length > 0) {
@@ -235,15 +267,17 @@ export const PatientsView = () => {
             Registro ágil en box de consulta, cálculo automático de dosis según peso e historial médico completo.
           </p>
         </div>
-        <div className="flex items-center space-x-3">
-          <button
-            onClick={() => setShowNewPatientModal(true)}
-            className="flex items-center space-x-2 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-xl text-sm font-semibold shadow-md shadow-emerald-600/20 transition-colors"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Nuevo Paciente</span>
-          </button>
-        </div>
+        {canCreateOrEditPatient(userRole) && (
+          <div className="flex items-center space-x-3">
+            <button
+              onClick={() => setShowNewPatientModal(true)}
+              className="flex items-center space-x-2 bg-vet-600 hover:bg-vet-700 text-white px-4 py-2.5 rounded-xl text-sm font-semibold shadow-md shadow-vet-600/20 transition-colors"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Nuevo Paciente</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Main Grid: Patients List (Left) + Detailed Patient Box (Right) */}
@@ -257,7 +291,7 @@ export const PatientsView = () => {
               placeholder="Buscar por mascota, chip o tutor..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-full pl-10 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all shadow-xs"
+              className="w-full pl-10 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-vet-500/20 focus:border-vet-500 transition-all shadow-xs"
             />
           </div>
 
@@ -274,11 +308,11 @@ export const PatientsView = () => {
                     key={p.id}
                     onClick={() => setSelectedPatientId(p.id)}
                     className={`p-4 cursor-pointer transition-colors flex items-center justify-between ${
-                      isSelected ? 'bg-emerald-50/80 border-l-4 border-emerald-600' : 'hover:bg-slate-50'
+                      isSelected ? 'bg-vet-50/80 border-l-4 border-vet-600' : 'hover:bg-slate-50'
                     }`}
                   >
                     <div className="flex items-center space-x-3">
-                      <div className="w-11 h-11 rounded-xl bg-emerald-100 text-emerald-800 flex items-center justify-center font-bold text-base">
+                      <div className="w-11 h-11 rounded-xl bg-vet-100 text-vet-800 flex items-center justify-center font-bold text-base">
                         {p.name.charAt(0)}
                       </div>
                       <div>
@@ -291,12 +325,12 @@ export const PatientsView = () => {
                         <p className="text-xs text-slate-500 mt-0.5">
                           {p.breed || 'Mestizo'} • {p.weight_kg} kg
                         </p>
-                        <p className="text-[11px] text-emerald-700 font-medium">
+                        <p className="text-[11px] text-vet-700 font-medium">
                           Tutor: {p.tutor_name}
                         </p>
                       </div>
                     </div>
-                    <ChevronRight className={`w-4 h-4 ${isSelected ? 'text-emerald-700' : 'text-slate-300'}`} />
+                    <ChevronRight className={`w-4 h-4 ${isSelected ? 'text-vet-700' : 'text-slate-300'}`} />
                   </div>
                 );
               })
@@ -310,17 +344,17 @@ export const PatientsView = () => {
             <div className="space-y-6">
               {/* Patient Banner Card */}
               <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs relative overflow-hidden">
-                <div className="absolute top-0 right-0 w-32 h-32 bg-emerald-50 rounded-bl-full -z-0 pointer-events-none" />
+                <div className="absolute top-0 right-0 w-32 h-32 bg-vet-50 rounded-bl-full -z-0 pointer-events-none" />
 
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 relative z-10">
                   <div className="flex items-center space-x-4">
-                    <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-emerald-700 to-emerald-500 text-white flex items-center justify-center text-2xl font-bold shadow-md shadow-emerald-600/20">
+                    <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-vet-700 to-vet-500 text-white flex items-center justify-center text-2xl font-bold shadow-md shadow-vet-600/20">
                       {patientDetail.name.charAt(0)}
                     </div>
                     <div>
                       <div className="flex items-center space-x-3">
                         <h2 className="text-2xl font-bold text-slate-800">{patientDetail.name}</h2>
-                        <span className="bg-emerald-100 text-emerald-800 text-xs font-semibold px-2.5 py-1 rounded-full">
+                        <span className="bg-vet-100 text-vet-800 text-xs font-semibold px-2.5 py-1 rounded-full">
                           {patientDetail.species}
                         </span>
                         <span className="text-xs text-slate-500 bg-slate-100 px-2.5 py-1 rounded-full">
@@ -329,7 +363,7 @@ export const PatientsView = () => {
                       </div>
                       <p className="text-sm text-slate-600 mt-1">
                         Raza: <strong className="text-slate-800">{patientDetail.breed || 'Mestizo'}</strong> | 
-                        Peso Actual: <strong className="text-emerald-700">{patientDetail.weight_kg} kg</strong>
+                        Peso Actual: <strong className="text-vet-700">{patientDetail.weight_kg} kg</strong>
                       </p>
                       <p className="text-xs text-slate-500 mt-0.5">
                         Microchip: <span className="font-mono text-slate-700">{patientDetail.chip_number || 'Sin chip registrado'}</span>
@@ -338,15 +372,21 @@ export const PatientsView = () => {
                   </div>
 
                   {/* Actions for this patient */}
-                  <div className="flex items-center space-x-2">
-                    <button
-                      onClick={() => setShowSoapModal(true)}
-                      className="flex items-center space-x-2 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-xl text-sm font-semibold shadow-sm transition-colors"
-                    >
-                      <FileText className="w-4 h-4" />
-                      <span>Nueva Atención SOAP</span>
-                    </button>
-                  </div>
+                  {canCreateSOAP(userRole) && (
+                    <div className="flex items-center space-x-2">
+                      <button
+                        onClick={() => {
+                          setSoapData(createSoapForm(userName));
+                          setSoapWeightInput(patientDetail.weight_kg > 0 ? String(patientDetail.weight_kg) : '');
+                          setShowSoapModal(true);
+                        }}
+                        className="flex items-center space-x-2 bg-vet-600 hover:bg-vet-700 text-white px-4 py-2 rounded-xl text-sm font-semibold shadow-sm transition-colors"
+                      >
+                        <FileText className="w-4 h-4" />
+                        <span>Nueva Atención SOAP</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 {/* Tutor & Allergies info cards */}
@@ -358,12 +398,12 @@ export const PatientsView = () => {
                     </span>
                     <p className="font-medium text-slate-800">{patientDetail.tutor_name}</p>
                     <p className="text-slate-600 flex items-center space-x-1">
-                      <Phone className="w-3 h-3 text-emerald-600" />
+                      <Phone className="w-3 h-3 text-vet-600" />
                       <span>{patientDetail.tutor_phone}</span>
                     </p>
                     {patientDetail.tutor_email && (
                       <p className="text-slate-600 flex items-center space-x-1">
-                        <Mail className="w-3 h-3 text-emerald-600" />
+                        <Mail className="w-3 h-3 text-vet-600" />
                         <span>{patientDetail.tutor_email}</span>
                       </p>
                     )}
@@ -390,7 +430,7 @@ export const PatientsView = () => {
               <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs">
                 <div className="flex items-center justify-between mb-4">
                   <h3 className="font-bold text-slate-800 text-base flex items-center space-x-2">
-                    <Camera className="w-5 h-5 text-emerald-600" />
+                    <Camera className="w-5 h-5 text-vet-600" />
                     <span>Galería de Imágenes Médicas (Sincronizada con Celular)</span>
                   </h3>
                   <span className="text-xs text-slate-400">
@@ -402,9 +442,9 @@ export const PatientsView = () => {
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                     {patientDetail.photos.map((ph) => (
                       <div key={ph.id} className="group relative rounded-xl overflow-hidden border border-slate-200 aspect-square bg-slate-100 shadow-2xs">
-                        <img 
-                          src={ph.file_path} 
-                          alt="Foto médica" 
+                        <img
+                          src={getAuthorizedFileUrl(ph.file_path)}
+                          alt="Foto médica"
                           className="w-full h-full object-cover transition-transform group-hover:scale-105"
                         />
                         <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex flex-col justify-end p-2 text-white text-[11px]">
@@ -421,11 +461,17 @@ export const PatientsView = () => {
                 )}
               </div>
 
+              <PreventiveCareSection
+                patientId={patientDetail.id}
+                inventory={inventory}
+                userRole={userRole}
+              />
+
               {/* Chronological Medical Records (SOAP History) */}
               <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                   <h3 className="font-bold text-slate-800 text-base flex items-center space-x-2">
-                    <FileText className="w-5 h-5 text-emerald-600" />
+                    <FileText className="w-5 h-5 text-vet-600" />
                     <span>Historial Clínico (Fichas SOAP)</span>
                   </h3>
                   <span className="text-xs text-slate-400">
@@ -436,12 +482,12 @@ export const PatientsView = () => {
                 {patientDetail.records && patientDetail.records.length > 0 ? (
                   <div className="space-y-4">
                     {patientDetail.records.map((r) => (
-                      <div key={r.id} className="border border-slate-200 rounded-xl p-5 hover:border-emerald-300 transition-colors bg-white">
+                      <div key={r.id} className="border border-slate-200 rounded-xl p-5 hover:border-vet-300 transition-colors bg-white">
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-3 border-b border-slate-100 gap-2">
                           <div>
                             <div className="flex items-center space-x-2">
                               <span className="font-bold text-slate-800 text-base">{r.reason}</span>
-                              <span className="text-[11px] bg-emerald-50 text-emerald-800 font-medium px-2 py-0.5 rounded-md">
+                              <span className="text-[11px] bg-vet-50 text-vet-800 font-medium px-2 py-0.5 rounded-md">
                                 Atendido por: {r.vet_name}
                               </span>
                             </div>
@@ -457,7 +503,7 @@ export const PatientsView = () => {
                                 const prescs = patientDetail.prescriptions?.filter(p => p.medical_record_id === r.id) || [];
                                 generatePrescriptionPDF(patientDetail, prescs, r.vet_name);
                               }}
-                              className="inline-flex items-center space-x-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-3 py-1.5 rounded-lg transition-colors"
+                              className="inline-flex items-center space-x-1.5 text-xs font-semibold text-vet-700 bg-vet-50 hover:bg-vet-100 border border-vet-200 px-3 py-1.5 rounded-lg transition-colors"
                             >
                               <Download className="w-3.5 h-3.5" />
                               <span>Descargar Receta PDF</span>
@@ -468,7 +514,7 @@ export const PatientsView = () => {
                         {/* SOAP Body */}
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4 text-xs">
                           <div className="space-y-1">
-                            <span className="font-bold text-emerald-800 uppercase tracking-wider text-[11px]">
+                            <span className="font-bold text-vet-800 uppercase tracking-wider text-[11px]">
                               S - Subjetivo (Anamnesis):
                             </span>
                             <p className="text-slate-600 bg-slate-50 p-2.5 rounded-lg border border-slate-100">
@@ -477,7 +523,7 @@ export const PatientsView = () => {
                           </div>
 
                           <div className="space-y-1">
-                            <span className="font-bold text-emerald-800 uppercase tracking-wider text-[11px]">
+                            <span className="font-bold text-vet-800 uppercase tracking-wider text-[11px]">
                               O - Objetivo (Examen Clínico):
                             </span>
                             <div className="text-slate-600 bg-slate-50 p-2.5 rounded-lg border border-slate-100 space-y-1">
@@ -492,16 +538,16 @@ export const PatientsView = () => {
                           </div>
 
                           <div className="space-y-1">
-                            <span className="font-bold text-emerald-800 uppercase tracking-wider text-[11px]">
+                            <span className="font-bold text-vet-800 uppercase tracking-wider text-[11px]">
                               A - Diagnóstico / Evaluación:
                             </span>
-                            <p className="text-slate-800 font-semibold bg-emerald-50/50 p-2.5 rounded-lg border border-emerald-100">
+                            <p className="text-slate-800 font-semibold bg-vet-50/50 p-2.5 rounded-lg border border-vet-100">
                               {r.assessment}
                             </p>
                           </div>
 
                           <div className="space-y-1">
-                            <span className="font-bold text-emerald-800 uppercase tracking-wider text-[11px]">
+                            <span className="font-bold text-vet-800 uppercase tracking-wider text-[11px]">
                               P - Plan & Tratamiento:
                             </span>
                             <p className="text-slate-700 whitespace-pre-line bg-slate-50 p-2.5 rounded-lg border border-slate-100">
@@ -530,14 +576,14 @@ export const PatientsView = () => {
       {/* MODAL: Nueva Atención Médica SOAP (Motor ACVet / OpenVPM) */}
       {showSoapModal && patientDetail && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-4xl w-full border border-emerald-100 my-8 overflow-hidden animate-in fade-in">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-4xl w-full border border-vet-100 my-8 overflow-hidden animate-in fade-in">
             {/* Modal Header */}
-            <div className="bg-gradient-to-r from-emerald-800 to-emerald-600 px-6 py-4 flex items-center justify-between text-white">
+            <div className="bg-gradient-to-r from-vet-800 to-vet-600 px-6 py-4 flex items-center justify-between text-white">
               <div className="flex items-center space-x-3">
                 <FileText className="w-6 h-6" />
                 <div>
                   <h3 className="font-bold text-lg">Nueva Ficha Clínica SOAP</h3>
-                  <p className="text-xs text-emerald-100">
+                  <p className="text-xs text-vet-100">
                     Paciente: {patientDetail.name} ({patientDetail.species}) | Peso base: {patientDetail.weight_kg} kg
                   </p>
                 </div>
@@ -561,7 +607,7 @@ export const PatientsView = () => {
                     placeholder="Ej. Control de Vacunación / Decaimiento y Vómito / Control Post Quirúrgico"
                     value={soapData.reason}
                     onChange={(e) => setSoapData({ ...soapData, reason: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:bg-white focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:bg-white focus:ring-2 focus:ring-vet-500/20 focus:border-vet-500"
                   />
                 </div>
                 <div className="space-y-1">
@@ -576,8 +622,8 @@ export const PatientsView = () => {
               </div>
 
               {/* S: Subjetivo */}
-              <div className="space-y-1.5 bg-emerald-50/30 p-4 rounded-xl border border-emerald-100">
-                <label className="text-xs font-bold text-emerald-800 flex items-center space-x-1.5 uppercase">
+              <div className="space-y-1.5 bg-vet-50/30 p-4 rounded-xl border border-vet-100">
+                <label className="text-xs font-bold text-vet-800 flex items-center space-x-1.5 uppercase">
                   <span>S — Subjetivo (Anamnesis y motivo referido por el tutor)</span>
                 </label>
                 <textarea
@@ -585,14 +631,14 @@ export const PatientsView = () => {
                   placeholder="El tutor relata que la mascota comenzó con..."
                   value={soapData.subjective}
                   onChange={(e) => setSoapData({ ...soapData, subjective: e.target.value })}
-                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs focus:ring-2 focus:ring-emerald-500/20"
+                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs focus:ring-2 focus:ring-vet-500/20"
                 />
               </div>
 
               {/* O: Objetivo (Constantes Fisiológicas y Examen) */}
               <div className="space-y-3 bg-slate-50 p-4 rounded-xl border border-slate-200">
                 <label className="text-xs font-bold text-slate-800 flex items-center space-x-1.5 uppercase">
-                  <Scale className="w-4 h-4 text-emerald-600" />
+                  <Scale className="w-4 h-4 text-vet-600" />
                   <span>O — Objetivo (Constantes Fisiológicas y Examen Físico)</span>
                 </label>
 
@@ -602,9 +648,9 @@ export const PatientsView = () => {
                     <input
                       type="number"
                       step="0.05"
-                      value={soapData.objective_weight}
-                      onChange={(e) => setSoapData({ ...soapData, objective_weight: parseFloat(e.target.value) || 0 })}
-                      className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-md font-bold text-emerald-800"
+                      value={soapWeightInput}
+                      onChange={(e) => setSoapWeightInput(e.target.value)}
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-md font-bold text-vet-800"
                     />
                   </div>
                   <div>
@@ -613,7 +659,9 @@ export const PatientsView = () => {
                       type="number"
                       step="0.1"
                       value={soapData.objective_temp}
-                      onChange={(e) => setSoapData({ ...soapData, objective_temp: parseFloat(e.target.value) || 0 })}
+                      onFocus={() => setSoapData((current) => ({ ...current, objective_temp: clearZeroForEditing(current.objective_temp) }))}
+                      onBlur={() => setSoapData((current) => ({ ...current, objective_temp: restoreNumericDefault(current.objective_temp, '') }))}
+                      onChange={(e) => setSoapData((current) => ({ ...current, objective_temp: e.target.value }))}
                       className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-md font-bold"
                     />
                   </div>
@@ -622,7 +670,9 @@ export const PatientsView = () => {
                     <input
                       type="number"
                       value={soapData.objective_heart_rate}
-                      onChange={(e) => setSoapData({ ...soapData, objective_heart_rate: parseInt(e.target.value) || 0 })}
+                      onFocus={() => setSoapData((current) => ({ ...current, objective_heart_rate: clearZeroForEditing(current.objective_heart_rate) }))}
+                      onBlur={() => setSoapData((current) => ({ ...current, objective_heart_rate: restoreNumericDefault(current.objective_heart_rate, '') }))}
+                      onChange={(e) => setSoapData((current) => ({ ...current, objective_heart_rate: e.target.value }))}
                       className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-md font-bold"
                     />
                   </div>
@@ -631,7 +681,9 @@ export const PatientsView = () => {
                     <input
                       type="number"
                       value={soapData.objective_respiratory_rate}
-                      onChange={(e) => setSoapData({ ...soapData, objective_respiratory_rate: parseInt(e.target.value) || 0 })}
+                      onFocus={() => setSoapData((current) => ({ ...current, objective_respiratory_rate: clearZeroForEditing(current.objective_respiratory_rate) }))}
+                      onBlur={() => setSoapData((current) => ({ ...current, objective_respiratory_rate: restoreNumericDefault(current.objective_respiratory_rate, '') }))}
+                      onChange={(e) => setSoapData((current) => ({ ...current, objective_respiratory_rate: e.target.value }))}
                       className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-md font-bold"
                     />
                   </div>
@@ -659,13 +711,13 @@ export const PatientsView = () => {
                   placeholder="Ej. Gastroenteritis infecciosa canina / Dermatitis atópica / Paciente Sano"
                   value={soapData.assessment}
                   onChange={(e) => setSoapData({ ...soapData, assessment: e.target.value })}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm font-semibold text-slate-800 focus:bg-white focus:border-emerald-500"
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm font-semibold text-slate-800 focus:bg-white focus:border-vet-500"
                 />
               </div>
 
               {/* P: Plan Terapéutico & Prescripciones con Cálculo de Dosis */}
-              <div className="space-y-3 bg-emerald-50/20 p-4 rounded-xl border border-emerald-100">
-                <label className="text-xs font-bold text-emerald-900 uppercase">
+              <div className="space-y-3 bg-vet-50/20 p-4 rounded-xl border border-vet-100">
+                <label className="text-xs font-bold text-vet-900 uppercase">
                   P — Plan Terapéutico, Receta & Insumos Utilizados *
                 </label>
                 <textarea
@@ -697,9 +749,9 @@ export const PatientsView = () => {
                 </div>
 
                 {/* Prescriptions with instant calculator */}
-                <div className="pt-3 border-t border-emerald-100 space-y-2">
+                <div className="pt-3 border-t border-vet-100 space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-emerald-800">
+                    <span className="text-xs font-bold text-vet-800">
                       Prescripción Médica (Generación de Receta):
                     </span>
                     <div className="flex items-center space-x-1">
@@ -707,14 +759,14 @@ export const PatientsView = () => {
                       <button
                         type="button"
                         onClick={() => handleMedicationSelect('Meloxicam 0.1 mg/kg', 0.1, 0)}
-                        className="text-[10px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded hover:bg-emerald-200 font-semibold"
+                        className="text-[10px] bg-vet-100 text-vet-800 px-2 py-0.5 rounded hover:bg-vet-200 font-semibold"
                       >
                         Meloxicam
                       </button>
                       <button
                         type="button"
                         onClick={() => handleMedicationSelect('Amoxicilina + Ác. Clavulánico 12.5 mg/kg', 12.5, 0)}
-                        className="text-[10px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded hover:bg-emerald-200 font-semibold"
+                        className="text-[10px] bg-vet-100 text-vet-800 px-2 py-0.5 rounded hover:bg-vet-200 font-semibold"
                       >
                         Amoxi+Clav
                       </button>
@@ -748,7 +800,7 @@ export const PatientsView = () => {
                             updated[idx].dose = e.target.value;
                             setSoapData({ ...soapData, prescriptions: updated });
                           }}
-                          className="w-full px-2 py-1 bg-slate-50 border border-slate-200 rounded font-semibold text-emerald-800"
+                          className="w-full px-2 py-1 bg-slate-50 border border-slate-200 rounded font-semibold text-vet-800"
                         />
                       </div>
                       <div className="sm:col-span-2">
@@ -756,10 +808,31 @@ export const PatientsView = () => {
                         <input
                           type="number"
                           value={presc.frequency_hours}
+                          onFocus={() => setSoapData((current) => ({
+                            ...current,
+                            prescriptions: current.prescriptions.map((prescription, prescriptionIndex) => (
+                              prescriptionIndex === idx
+                                ? { ...prescription, frequency_hours: clearZeroForEditing(prescription.frequency_hours) }
+                                : prescription
+                            )),
+                          }))}
+                          onBlur={() => setSoapData((current) => ({
+                            ...current,
+                            prescriptions: current.prescriptions.map((prescription, prescriptionIndex) => (
+                              prescriptionIndex === idx
+                                ? { ...prescription, frequency_hours: restoreNumericDefault(prescription.frequency_hours, '24') }
+                                : prescription
+                            )),
+                          }))}
                           onChange={(e) => {
-                            const updated = [...soapData.prescriptions];
-                            updated[idx].frequency_hours = parseInt(e.target.value) || 24;
-                            setSoapData({ ...soapData, prescriptions: updated });
+                            setSoapData((current) => ({
+                              ...current,
+                              prescriptions: current.prescriptions.map((prescription, prescriptionIndex) => (
+                                prescriptionIndex === idx
+                                  ? { ...prescription, frequency_hours: e.target.value }
+                                  : prescription
+                              )),
+                            }));
                           }}
                           className="w-full px-2 py-1 bg-slate-50 border border-slate-200 rounded"
                         />
@@ -769,10 +842,31 @@ export const PatientsView = () => {
                         <input
                           type="number"
                           value={presc.duration_days}
+                          onFocus={() => setSoapData((current) => ({
+                            ...current,
+                            prescriptions: current.prescriptions.map((prescription, prescriptionIndex) => (
+                              prescriptionIndex === idx
+                                ? { ...prescription, duration_days: clearZeroForEditing(prescription.duration_days) }
+                                : prescription
+                            )),
+                          }))}
+                          onBlur={() => setSoapData((current) => ({
+                            ...current,
+                            prescriptions: current.prescriptions.map((prescription, prescriptionIndex) => (
+                              prescriptionIndex === idx
+                                ? { ...prescription, duration_days: restoreNumericDefault(prescription.duration_days, '5') }
+                                : prescription
+                            )),
+                          }))}
                           onChange={(e) => {
-                            const updated = [...soapData.prescriptions];
-                            updated[idx].duration_days = parseInt(e.target.value) || 5;
-                            setSoapData({ ...soapData, prescriptions: updated });
+                            setSoapData((current) => ({
+                              ...current,
+                              prescriptions: current.prescriptions.map((prescription, prescriptionIndex) => (
+                                prescriptionIndex === idx
+                                  ? { ...prescription, duration_days: e.target.value }
+                                  : prescription
+                              )),
+                            }));
                           }}
                           className="w-full px-2 py-1 bg-slate-50 border border-slate-200 rounded"
                         />
@@ -787,7 +881,7 @@ export const PatientsView = () => {
                               updated[idx].is_retained = e.target.checked;
                               setSoapData({ ...soapData, prescriptions: updated });
                             }}
-                            className="rounded text-emerald-600 focus:ring-emerald-500"
+                            className="rounded text-vet-600 focus:ring-vet-500"
                           />
                           <span className="text-[10px] text-red-700 font-bold">Retenida</span>
                         </label>
@@ -808,7 +902,7 @@ export const PatientsView = () => {
                 </button>
                 <button
                   type="submit"
-                  className="flex items-center space-x-2 bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2.5 rounded-xl text-sm font-semibold shadow-md shadow-emerald-600/20 transition-colors"
+                  className="flex items-center space-x-2 bg-vet-600 hover:bg-vet-700 text-white px-5 py-2.5 rounded-xl text-sm font-semibold shadow-md shadow-vet-600/20 transition-colors"
                 >
                   <CheckCircle2 className="w-4 h-4" />
                   <span>Guardar Ficha Médica SOAP</span>
@@ -822,8 +916,8 @@ export const PatientsView = () => {
       {/* MODAL: Nuevo Paciente */}
       {showNewPatientModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-xl w-full border border-emerald-100 my-8 overflow-hidden animate-in fade-in">
-            <div className="bg-gradient-to-r from-emerald-800 to-emerald-600 px-6 py-4 flex items-center justify-between text-white">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-xl w-full border border-vet-100 my-8 overflow-hidden animate-in fade-in">
+            <div className="bg-gradient-to-r from-vet-800 to-vet-600 px-6 py-4 flex items-center justify-between text-white">
               <h3 className="font-bold text-lg">Registrar Nuevo Paciente</h3>
               <button onClick={() => setShowNewPatientModal(false)} className="text-white/80 hover:text-white text-sm font-semibold">
                 Cerrar
@@ -838,7 +932,7 @@ export const PatientsView = () => {
                   <button
                     type="button"
                     onClick={() => setShowNewTutorInline(!showNewTutorInline)}
-                    className="text-emerald-700 hover:text-emerald-800 font-semibold text-[11px]"
+                    className="text-vet-700 hover:text-vet-800 font-semibold text-[11px]"
                   >
                     {showNewTutorInline ? '← Seleccionar de la lista' : '+ Crear nuevo tutor'}
                   </button>
@@ -870,8 +964,25 @@ export const PatientsView = () => {
                     <input
                       type="text"
                       placeholder="RUT / DNI"
-                      value={newTutorData.rut_or_dni}
-                      onChange={(e) => setNewTutorData({ ...newTutorData, rut_or_dni: e.target.value })}
+                      value={formatChileanRut(newTutorData.rut_or_dni)}
+                      onChange={(e) => {
+                        const input = e.currentTarget;
+                        const inputValue = input.value;
+                        const cursorPosition = input.selectionStart ?? inputValue.length;
+                        const rawValue = normalizeChileanRut(inputValue);
+                        const formattedValue = formatChileanRut(rawValue);
+                        const cursorCharacters = isChileanRutInput(inputValue)
+                          ? normalizeChileanRut(inputValue.slice(0, cursorPosition)).length
+                          : cursorPosition;
+
+                        setNewTutorData({ ...newTutorData, rut_or_dni: rawValue });
+                        requestAnimationFrame(() => {
+                          const nextPosition = isChileanRutInput(inputValue)
+                            ? getRutCaretPosition(formattedValue, cursorCharacters)
+                            : Math.min(cursorPosition, formattedValue.length);
+                          input.setSelectionRange(nextPosition, nextPosition);
+                        });
+                      }}
                       className="px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs"
                     />
                     <input
@@ -949,9 +1060,9 @@ export const PatientsView = () => {
                   <input
                     type="number"
                     step="0.1"
-                    placeholder="0.0"
+                    placeholder="Ej. 4.5"
                     value={newPatientData.weight_kg}
-                    onChange={(e) => setNewPatientData({ ...newPatientData, weight_kg: parseFloat(e.target.value) || 0 })}
+                    onChange={(e) => setNewPatientData({ ...newPatientData, weight_kg: e.target.value })}
                     className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm"
                   />
                 </div>
@@ -991,7 +1102,7 @@ export const PatientsView = () => {
                 </button>
                 <button
                   type="submit"
-                  className="bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2.5 rounded-xl text-sm font-semibold shadow-md shadow-emerald-600/20"
+                  className="bg-vet-600 hover:bg-vet-700 text-white px-5 py-2.5 rounded-xl text-sm font-semibold shadow-md shadow-vet-600/20"
                 >
                   Registrar Mascota
                 </button>

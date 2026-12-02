@@ -50,6 +50,28 @@ export interface MedicalRecord {
   created_at: string;
 }
 
+export type PreventiveCareType = 'VACUNA' | 'DESPARASITACION' | 'CONTROL' | 'OTRO';
+export type PreventiveCareDueStatus = 'VENCIDO' | 'PROXIMO' | 'PENDIENTE' | 'SIN_FECHA' | 'FECHA_INVALIDA' | 'HISTORICO';
+
+export interface PreventiveCareRecord {
+  id: number;
+  patient_id: number;
+  type: PreventiveCareType;
+  name: string;
+  performed_date: string;
+  next_due_date?: string | null;
+  inventory_id?: number | null;
+  inventory_name?: string | null;
+  product_name?: string | null;
+  batch_number?: string | null;
+  vet_name: string;
+  notes?: string;
+  created_at: string;
+  is_current: boolean;
+  due_status: PreventiveCareDueStatus;
+  sync_status?: 'pending' | 'needs_attention';
+}
+
 export interface Prescription {
   id: number;
   medical_record_id?: number;
@@ -63,7 +85,7 @@ export interface Prescription {
   created_at: string;
 }
 
-export type AppointmentStatus = 'PROGRAMADA' | 'EN_ESPERA' | 'EN_BOX' | 'COMPLETADA' | 'CANCELADA';
+export type AppointmentStatus = 'SOLICITADA' | 'PROGRAMADA' | 'EN_ESPERA' | 'EN_BOX' | 'COMPLETADA' | 'CANCELADA';
 
 export interface Appointment {
   id: number;
@@ -80,6 +102,7 @@ export interface Appointment {
   patient_species?: string;
   tutor_name?: string;
   tutor_phone?: string;
+  sync_status?: 'pending' | 'needs_attention';
 }
 
 export type InventoryCategory = 'MEDICAMENTO' | 'VACUNA' | 'INSUMO' | 'ALIMENTO' | 'SERVICIO';
@@ -121,12 +144,13 @@ export interface HospitalizationLog {
   id: number;
   stay_id: number;
   timestamp: string;
-  temperature?: number;
-  heart_rate?: number;
+  temperature?: number | null;
+  heart_rate?: number | null;
   medication_administered?: string;
   food_water_intake?: string;
   notes?: string;
   vet_or_tech_name?: string;
+  sync_status?: 'pending' | 'needs_attention';
 }
 
 export interface PatientPhoto {
@@ -147,6 +171,29 @@ export interface CashMovement {
   date: string;
 }
 
+export interface ManagementReport {
+  from: string;
+  to: string;
+  sales: {
+    count: number;
+    total: number;
+    byPaymentMethod: Array<{ payment_method: string; count: number; total: number }>;
+    topItems: Array<{ item_name: string; quantity: number; total: number }>;
+  };
+  appointments: {
+    total: number;
+    byStatus: Array<{ status: string; count: number }>;
+  };
+  inventory: {
+    lowStock: Array<Pick<InventoryItem, 'id' | 'name' | 'category' | 'stock' | 'min_stock' | 'unit' | 'expiry_date'>>;
+    expiringSoon: Array<Pick<InventoryItem, 'id' | 'name' | 'category' | 'stock' | 'min_stock' | 'unit' | 'expiry_date'>>;
+  };
+  preventiveCare: {
+    overdue: number;
+    upcoming: number;
+  };
+}
+
 export interface SystemInfo {
   appName: string;
   localIp: string;
@@ -156,4 +203,36 @@ export interface SystemInfo {
   clientUrl: string;
   status: string;
   timestamp: string;
+}
+
+export type UserRole = 'ADMIN' | 'VET' | 'TECH' | 'RECEPTION';
+
+export interface UserProfile {
+  id: number;
+  name: string;
+  username: string;
+  role: UserRole;
+  active: number;
+  created_at: string;
+}
+
+export interface PairedDevice {
+  id: number;
+  device_name: string;
+  paired_at: string;
+  last_seen_at: string;
+  revoked: number;
+}
+
+export interface AuditLog {
+  id: number;
+  user_id?: number;
+  user_name?: string;
+  user_role?: string;
+  action: string;
+  entity?: string;
+  entity_id?: string;
+  details?: string;
+  ip_address?: string;
+  created_at: string;
 }

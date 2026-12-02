@@ -5,9 +5,11 @@ import {
 } from 'lucide-react';
 import { api } from '../services/api';
 import { APP_CONFIG } from '../config/brand';
-import type { InventoryItem, InventoryCategory } from '../types';
+import { canManageInventory } from '../config/permissions';
+import { clearZeroForEditing, restoreNumericDefault } from '../utils/numericInput';
+import type { InventoryItem, InventoryCategory, UserRole } from '../types';
 
-export const InventoryView = () => {
+export const InventoryView = ({ userRole }: { userRole: UserRole }) => {
   const [items, setItems] = useState<InventoryItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState('');
@@ -18,11 +20,11 @@ export const InventoryView = () => {
     name: '',
     category: 'MEDICAMENTO' as InventoryCategory,
     sku_barcode: '',
-    stock: 10,
-    min_stock: 5,
+    stock: '10',
+    min_stock: '5',
     unit: 'unidad',
-    price: 5000,
-    cost: 2500,
+    price: '5000',
+    cost: '2500',
     batch_number: '',
     expiry_date: '',
   });
@@ -68,11 +70,11 @@ export const InventoryView = () => {
         name: '',
         category: 'MEDICAMENTO',
         sku_barcode: '',
-        stock: 10,
-        min_stock: 5,
+        stock: '10',
+        min_stock: '5',
         unit: 'unidad',
-        price: 5000,
-        cost: 2500,
+        price: '5000',
+        cost: '2500',
         batch_number: '',
         expiry_date: '',
       });
@@ -113,13 +115,15 @@ export const InventoryView = () => {
           </p>
         </div>
 
-        <button
-          onClick={() => setShowModal(true)}
-          className="flex items-center space-x-2 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-xl text-sm font-semibold shadow-md shadow-emerald-600/20 transition-colors"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Nuevo Producto / Fármaco</span>
-        </button>
+        {canManageInventory(userRole) && (
+          <button
+            onClick={() => setShowModal(true)}
+            className="flex items-center space-x-2 bg-vet-600 hover:bg-vet-700 text-white px-4 py-2.5 rounded-xl text-sm font-semibold shadow-md shadow-vet-600/20 transition-colors"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Nuevo Producto / Fármaco</span>
+          </button>
+        )}
       </div>
 
       {/* Filter Bar */}
@@ -131,7 +135,7 @@ export const InventoryView = () => {
             placeholder="Buscar por fármaco, lote o código de barras..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="w-full pl-10 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 shadow-xs"
+            className="w-full pl-10 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-vet-500/20 focus:border-vet-500 shadow-xs"
           />
         </div>
 
@@ -142,7 +146,7 @@ export const InventoryView = () => {
               onClick={() => setCategoryFilter(c.id)}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
                 categoryFilter === c.id
-                  ? 'bg-emerald-600 text-white shadow-xs'
+                  ? 'bg-vet-600 text-white shadow-xs'
                   : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
               }`}
             >
@@ -190,7 +194,7 @@ export const InventoryView = () => {
                         <div className="text-[11px] text-slate-500">Unidad: {item.unit}</div>
                       </td>
                       <td className="py-3 px-4">
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-vet-50 text-vet-800 border border-vet-200">
                           {item.category}
                         </span>
                       </td>
@@ -232,22 +236,26 @@ export const InventoryView = () => {
                         {APP_CONFIG.currencySymbol} {item.price.toLocaleString('es-CL')}
                       </td>
                       <td className="py-3 px-4 text-center">
-                        <div className="inline-flex items-center space-x-1">
-                          <button
-                            onClick={() => handleStockAdjust(item.id, -1)}
-                            className="w-7 h-7 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg flex items-center justify-center font-bold text-xs transition-colors"
-                            title="Restar 1"
-                          >
-                            -1
-                          </button>
-                          <button
-                            onClick={() => handleStockAdjust(item.id, 1)}
-                            className="w-7 h-7 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-lg flex items-center justify-center font-bold text-xs transition-colors"
-                            title="Sumar 1"
-                          >
-                            +1
-                          </button>
-                        </div>
+                        {canManageInventory(userRole) ? (
+                          <div className="inline-flex items-center space-x-1">
+                            <button
+                              onClick={() => handleStockAdjust(item.id, -1)}
+                              className="w-7 h-7 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg flex items-center justify-center font-bold text-xs transition-colors"
+                              title="Restar 1"
+                            >
+                              -1
+                            </button>
+                            <button
+                              onClick={() => handleStockAdjust(item.id, 1)}
+                              className="w-7 h-7 bg-vet-50 hover:bg-vet-100 text-vet-800 rounded-lg flex items-center justify-center font-bold text-xs transition-colors"
+                              title="Sumar 1"
+                            >
+                              +1
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="text-[11px] text-slate-400">Solo lectura</span>
+                        )}
                       </td>
                     </tr>
                   );
@@ -261,8 +269,8 @@ export const InventoryView = () => {
       {/* Modal: Nuevo Producto */}
       {showModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full border border-emerald-100 my-8 overflow-hidden animate-in fade-in">
-            <div className="bg-gradient-to-r from-emerald-800 to-emerald-600 px-6 py-4 flex items-center justify-between text-white">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full border border-vet-100 my-8 overflow-hidden animate-in fade-in">
+            <div className="bg-gradient-to-r from-vet-800 to-vet-600 px-6 py-4 flex items-center justify-between text-white">
               <h3 className="font-bold text-lg">Registrar Ítem de Inventario</h3>
               <button onClick={() => setShowModal(false)} className="text-white/80 hover:text-white text-sm font-semibold">
                 Cerrar
@@ -315,8 +323,10 @@ export const InventoryView = () => {
                   <input
                     type="number"
                     value={newItem.stock}
-                    onChange={(e) => setNewItem({ ...newItem, stock: parseFloat(e.target.value) || 0 })}
-                    className="w-full mt-1 px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-bold text-emerald-800"
+                    onFocus={() => setNewItem((current) => ({ ...current, stock: clearZeroForEditing(current.stock) }))}
+                    onBlur={() => setNewItem((current) => ({ ...current, stock: restoreNumericDefault(current.stock, '0') }))}
+                    onChange={(e) => setNewItem((current) => ({ ...current, stock: e.target.value }))}
+                    className="w-full mt-1 px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-bold text-vet-800"
                   />
                 </div>
                 <div>
@@ -324,7 +334,9 @@ export const InventoryView = () => {
                   <input
                     type="number"
                     value={newItem.min_stock}
-                    onChange={(e) => setNewItem({ ...newItem, min_stock: parseFloat(e.target.value) || 0 })}
+                    onFocus={() => setNewItem((current) => ({ ...current, min_stock: clearZeroForEditing(current.min_stock) }))}
+                    onBlur={() => setNewItem((current) => ({ ...current, min_stock: restoreNumericDefault(current.min_stock, '0') }))}
+                    onChange={(e) => setNewItem((current) => ({ ...current, min_stock: e.target.value }))}
                     className="w-full mt-1 px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm"
                   />
                 </div>
@@ -347,7 +359,9 @@ export const InventoryView = () => {
                     type="number"
                     required
                     value={newItem.price}
-                    onChange={(e) => setNewItem({ ...newItem, price: parseFloat(e.target.value) || 0 })}
+                    onFocus={() => setNewItem((current) => ({ ...current, price: clearZeroForEditing(current.price) }))}
+                    onBlur={() => setNewItem((current) => ({ ...current, price: restoreNumericDefault(current.price, '0') }))}
+                    onChange={(e) => setNewItem((current) => ({ ...current, price: e.target.value }))}
                     className="w-full mt-1 px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-bold"
                   />
                 </div>
@@ -356,7 +370,9 @@ export const InventoryView = () => {
                   <input
                     type="number"
                     value={newItem.cost}
-                    onChange={(e) => setNewItem({ ...newItem, cost: parseFloat(e.target.value) || 0 })}
+                    onFocus={() => setNewItem((current) => ({ ...current, cost: clearZeroForEditing(current.cost) }))}
+                    onBlur={() => setNewItem((current) => ({ ...current, cost: restoreNumericDefault(current.cost, '0') }))}
+                    onChange={(e) => setNewItem((current) => ({ ...current, cost: e.target.value }))}
                     className="w-full mt-1 px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm"
                   />
                 </div>
@@ -394,7 +410,7 @@ export const InventoryView = () => {
                 </button>
                 <button
                   type="submit"
-                  className="bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2.5 rounded-xl text-sm font-semibold shadow-md shadow-emerald-600/20"
+                  className="bg-vet-600 hover:bg-vet-700 text-white px-5 py-2.5 rounded-xl text-sm font-semibold shadow-md shadow-vet-600/20"
                 >
                   Guardar Ítem
                 </button>

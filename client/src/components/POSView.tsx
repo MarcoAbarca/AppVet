@@ -6,7 +6,9 @@ import {
 } from 'lucide-react';
 import { api } from '../services/api';
 import { APP_CONFIG } from '../config/brand';
-import type { InventoryItem, Tutor, CashMovement } from '../types';
+import { canCloseCash } from '../config/permissions';
+import { clearZeroForEditing, restoreNumericDefault } from '../utils/numericInput';
+import type { InventoryItem, Tutor, CashMovement, UserRole } from '../types';
 
 interface CartItem {
   inventory_id: number;
@@ -15,7 +17,7 @@ interface CartItem {
   unit_price: number;
 }
 
-export const POSView = () => {
+export const POSView = ({ userRole }: { userRole: UserRole }) => {
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
   const [tutors, setTutors] = useState<Tutor[]>([]);
   const [cashStatus, setCashStatus] = useState<{ balance: number; total_in: number; total_out: number; movements: CashMovement[] } | null>(null);
@@ -30,7 +32,7 @@ export const POSView = () => {
   const [showCashModal, setShowCashModal] = useState(false);
   const [newMovement, setNewMovement] = useState({
     type: 'EGRESO_GASTO',
-    amount: 0,
+    amount: '0',
     description: '',
     payment_method: 'EFECTIVO',
   });
@@ -118,7 +120,7 @@ export const POSView = () => {
 
   const handleCreateCashMovement = async (e: FormEvent) => {
     e.preventDefault();
-    if (newMovement.amount <= 0) {
+    if (Number(newMovement.amount) <= 0) {
       alert('Ingresa un monto válido mayor a 0');
       return;
     }
@@ -133,7 +135,7 @@ export const POSView = () => {
       setShowCashModal(false);
       setNewMovement({
         type: 'EGRESO_GASTO',
-        amount: 0,
+        amount: '0',
         description: '',
         payment_method: 'EFECTIVO',
       });
@@ -161,7 +163,7 @@ export const POSView = () => {
             onClick={() => setShowCashModal(true)}
             className="flex items-center space-x-2 bg-slate-800 hover:bg-slate-900 text-white px-4 py-2.5 rounded-xl text-sm font-semibold shadow-xs transition-colors"
           >
-            <DollarSign className="w-4 h-4 text-emerald-400" />
+            <DollarSign className="w-4 h-4 text-vet-400" />
             <span>+ Movimiento de Caja</span>
           </button>
         </div>
@@ -172,11 +174,11 @@ export const POSView = () => {
         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
           <div>
             <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Saldo en Caja Actual</span>
-            <div className="text-2xl font-black text-emerald-800 mt-1">
+            <div className="text-2xl font-black text-vet-800 mt-1">
               {APP_CONFIG.currencySymbol} {(cashStatus?.balance || 0).toLocaleString('es-CL')}
             </div>
           </div>
-          <div className="w-12 h-12 rounded-xl bg-emerald-100 text-emerald-800 flex items-center justify-center font-bold">
+          <div className="w-12 h-12 rounded-xl bg-vet-100 text-vet-800 flex items-center justify-center font-bold">
             <DollarSign className="w-6 h-6" />
           </div>
         </div>
@@ -185,7 +187,7 @@ export const POSView = () => {
           <div>
             <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Total Ingresos Hoy</span>
             <div className="text-2xl font-black text-slate-800 mt-1 flex items-center space-x-1">
-              <ArrowUpRight className="w-5 h-5 text-emerald-600 inline" />
+              <ArrowUpRight className="w-5 h-5 text-vet-600 inline" />
               <span>{APP_CONFIG.currencySymbol} {(cashStatus?.total_in || 0).toLocaleString('es-CL')}</span>
             </div>
           </div>
@@ -215,7 +217,7 @@ export const POSView = () => {
           {/* Item Selector Box */}
           <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
             <h3 className="font-bold text-slate-800 text-sm flex items-center space-x-2">
-              <ShoppingCart className="w-4 h-4 text-emerald-600" />
+              <ShoppingCart className="w-4 h-4 text-vet-600" />
               <span>Agregar Producto o Servicio a la Boleta</span>
             </h3>
 
@@ -237,7 +239,7 @@ export const POSView = () => {
                 type="button"
                 onClick={handleAddToCart}
                 disabled={!selectedItemId}
-                className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white px-5 py-2 rounded-xl text-sm font-semibold transition-colors flex items-center justify-center space-x-1.5 shadow-xs"
+                className="bg-vet-600 hover:bg-vet-700 disabled:opacity-50 text-white px-5 py-2 rounded-xl text-sm font-semibold transition-colors flex items-center justify-center space-x-1.5 shadow-xs"
               >
                 <Plus className="w-4 h-4" />
                 <span>Agregar</span>
@@ -324,7 +326,7 @@ export const POSView = () => {
             {/* Tutor Selection */}
             <div>
               <label className="text-xs font-semibold text-slate-700 flex items-center space-x-1 mb-1">
-                <User className="w-3.5 h-3.5 text-emerald-600" />
+                <User className="w-3.5 h-3.5 text-vet-600" />
                 <span>Asignar a Tutor / Paciente</span>
               </label>
               <select
@@ -354,7 +356,7 @@ export const POSView = () => {
                     onClick={() => setPaymentMethod(m)}
                     className={`py-2 px-2 rounded-xl font-semibold border text-[11px] transition-colors ${
                       paymentMethod === m
-                        ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                        ? 'bg-vet-600 text-white border-vet-600 shadow-xs'
                         : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
                     }`}
                   >
@@ -376,7 +378,7 @@ export const POSView = () => {
               </div>
               <div className="flex items-center justify-between text-base font-extrabold text-slate-800 pt-2 border-t border-slate-100">
                 <span>Total a Cobrar</span>
-                <span className="text-xl text-emerald-800 font-black">
+                <span className="text-xl text-vet-800 font-black">
                   {APP_CONFIG.currencySymbol} {cartTotal.toLocaleString('es-CL')}
                 </span>
               </div>
@@ -387,7 +389,7 @@ export const POSView = () => {
               type="button"
               onClick={handleProcessSale}
               disabled={cart.length === 0}
-              className="w-full bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white py-3 rounded-xl font-bold text-sm shadow-md shadow-emerald-600/20 transition-colors flex items-center justify-center space-x-2"
+              className="w-full bg-vet-600 hover:bg-vet-700 disabled:opacity-50 text-white py-3 rounded-xl font-bold text-sm shadow-md shadow-vet-600/20 transition-colors flex items-center justify-center space-x-2"
             >
               <CheckCircle2 className="w-5 h-5" />
               <span>Confirmar y Cobrar</span>
@@ -399,8 +401,8 @@ export const POSView = () => {
       {/* Modal: Movimiento de Caja */}
       {showCashModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-emerald-100 my-8 overflow-hidden animate-in fade-in">
-            <div className="bg-gradient-to-r from-emerald-800 to-emerald-600 px-6 py-4 flex items-center justify-between text-white">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-vet-100 my-8 overflow-hidden animate-in fade-in">
+            <div className="bg-gradient-to-r from-vet-800 to-vet-600 px-6 py-4 flex items-center justify-between text-white">
               <h3 className="font-bold text-lg">Registrar Movimiento de Caja</h3>
               <button onClick={() => setShowCashModal(false)} className="text-white/80 hover:text-white text-sm font-semibold">
                 Cerrar
@@ -415,10 +417,14 @@ export const POSView = () => {
                   onChange={(e) => setNewMovement({ ...newMovement, type: e.target.value })}
                   className="w-full mt-1 px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm"
                 >
-                  <option value="APERTURA">Apertura de Caja Inicial</option>
+                  {canCloseCash(userRole) && (
+                    <option value="APERTURA">Apertura de Caja Inicial</option>
+                  )}
                   <option value="INGRESO_EXTRA">Ingreso Extra / Sencillo</option>
                   <option value="EGRESO_GASTO">Egreso / Gasto Menor / Compra Insumos</option>
-                  <option value="CIERRE">Cierre de Caja Diario</option>
+                  {canCloseCash(userRole) && (
+                    <option value="CIERRE">Cierre de Caja Diario</option>
+                  )}
                 </select>
               </div>
 
@@ -428,8 +434,10 @@ export const POSView = () => {
                   type="number"
                   required
                   value={newMovement.amount}
-                  onChange={(e) => setNewMovement({ ...newMovement, amount: parseFloat(e.target.value) || 0 })}
-                  className="w-full mt-1 px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-bold text-emerald-800"
+                  onFocus={() => setNewMovement((current) => ({ ...current, amount: clearZeroForEditing(current.amount) }))}
+                  onBlur={() => setNewMovement((current) => ({ ...current, amount: restoreNumericDefault(current.amount, '0') }))}
+                  onChange={(e) => setNewMovement((current) => ({ ...current, amount: e.target.value }))}
+                  className="w-full mt-1 px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-bold text-vet-800"
                 />
               </div>
 
@@ -455,7 +463,7 @@ export const POSView = () => {
                 </button>
                 <button
                   type="submit"
-                  className="bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2.5 rounded-xl text-sm font-semibold shadow-md shadow-emerald-600/20"
+                  className="bg-vet-600 hover:bg-vet-700 text-white px-5 py-2.5 rounded-xl text-sm font-semibold shadow-md shadow-vet-600/20"
                 >
                   Registrar en Caja
                 </button>

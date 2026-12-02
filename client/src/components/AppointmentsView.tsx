@@ -4,9 +4,15 @@ import {
   CheckCircle2, XCircle, ArrowRight, User
 } from 'lucide-react';
 import { api } from '../services/api';
-import type { Appointment, AppointmentStatus, Patient } from '../types';
+import { canManageAppointments } from '../config/permissions';
+import type { Appointment, AppointmentStatus, Patient, UserRole } from '../types';
 
-export const AppointmentsView = () => {
+interface AppointmentsViewProps {
+  userRole: UserRole;
+  userName?: string;
+}
+
+export const AppointmentsView = ({ userRole, userName = '' }: AppointmentsViewProps) => {
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [patients, setPatients] = useState<Patient[]>([]);
   const [_loading, setLoading] = useState(false);
@@ -19,7 +25,7 @@ export const AppointmentsView = () => {
     time: '10:00',
     duration_minutes: 30,
     reason: '',
-    vet_name: 'Dra. Andrea Morales',
+    vet_name: userName,
     notes: '',
   }));
 
@@ -41,6 +47,12 @@ export const AppointmentsView = () => {
 
   useEffect(() => {
     loadData();
+  }, [loadData]);
+
+  useEffect(() => {
+    const handleMobileSync = () => void loadData();
+    window.addEventListener('appvet:mobile-sync-complete', handleMobileSync);
+    return () => window.removeEventListener('appvet:mobile-sync-complete', handleMobileSync);
   }, [loadData]);
 
   const handleStatusChange = async (id: number, newStatus: AppointmentStatus) => {
@@ -82,7 +94,7 @@ export const AppointmentsView = () => {
         time: '10:00',
         duration_minutes: 30,
         reason: '',
-        vet_name: 'Dra. Andrea Morales',
+        vet_name: userName,
         notes: '',
       });
     } catch (err) {
@@ -91,14 +103,15 @@ export const AppointmentsView = () => {
   };
 
   const filteredAppointments = appointments.filter(a => {
-    if (!filterDate) return true;
+    if (a.status === 'SOLICITADA' || !filterDate) return true;
     return a.datetime.startsWith(filterDate);
   });
 
   const columns: Array<{ status: AppointmentStatus; title: string; color: string; badge: string }> = [
+    { status: 'SOLICITADA', title: 'Solicitudes Online', color: 'border-amber-200 bg-amber-50/40', badge: 'bg-amber-100 text-amber-800' },
     { status: 'PROGRAMADA', title: 'Agendadas', color: 'border-blue-200 bg-blue-50/40', badge: 'bg-blue-100 text-blue-800' },
     { status: 'EN_ESPERA', title: 'En Sala de Espera', color: 'border-amber-200 bg-amber-50/40', badge: 'bg-amber-100 text-amber-800' },
-    { status: 'EN_BOX', title: 'En Box de Atención', color: 'border-emerald-300 bg-emerald-50/60', badge: 'bg-emerald-600 text-white' },
+    { status: 'EN_BOX', title: 'En Box de Atención', color: 'border-vet-300 bg-vet-50/60', badge: 'bg-vet-600 text-white' },
     { status: 'COMPLETADA', title: 'Completadas', color: 'border-slate-200 bg-slate-50/40', badge: 'bg-slate-100 text-slate-700' },
   ];
 
@@ -117,7 +130,7 @@ export const AppointmentsView = () => {
 
         <div className="flex items-center space-x-3">
           <div className="flex items-center space-x-2 bg-white px-3 py-1.5 rounded-xl border border-slate-200 text-xs shadow-xs">
-            <CalendarIcon className="w-4 h-4 text-emerald-600" />
+            <CalendarIcon className="w-4 h-4 text-vet-600" />
             <input
               type="date"
               value={filterDate}
@@ -126,13 +139,15 @@ export const AppointmentsView = () => {
             />
           </div>
 
-          <button
-            onClick={() => setShowModal(true)}
-            className="flex items-center space-x-2 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-xl text-sm font-semibold shadow-md shadow-emerald-600/20 transition-colors"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Agendar Cita</span>
-          </button>
+          {canManageAppointments(userRole) && (
+            <button
+              onClick={() => setShowModal(true)}
+              className="flex items-center space-x-2 bg-vet-600 hover:bg-vet-700 text-white px-4 py-2.5 rounded-xl text-sm font-semibold shadow-md shadow-vet-600/20 transition-colors"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Agendar Cita</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -151,7 +166,7 @@ export const AppointmentsView = () => {
 
               <div className="space-y-3 flex-1 overflow-y-auto">
                 {colAppointments.map((appt) => (
-                  <div key={appt.id} className="bg-white rounded-xl p-4 border border-slate-200 shadow-xs hover:border-emerald-400 transition-all space-y-2.5">
+                  <div key={appt.id} className="bg-white rounded-xl p-4 border border-slate-200 shadow-xs hover:border-vet-400 transition-all space-y-2.5">
                     <div className="flex items-start justify-between">
                       <div>
                         <span className="font-bold text-slate-800 text-base">{appt.patient_name || 'Paciente'}</span>
@@ -159,11 +174,16 @@ export const AppointmentsView = () => {
                           {appt.patient_species} • Tutor: {appt.tutor_name || 'N/A'}
                         </span>
                       </div>
-                      <div className="flex items-center space-x-1 text-emerald-700 font-mono text-xs font-bold bg-emerald-50 px-2 py-0.5 rounded">
+                      <div className="flex items-center space-x-1 text-vet-700 font-mono text-xs font-bold bg-vet-50 px-2 py-0.5 rounded">
                         <Clock className="w-3 h-3" />
                         <span>{appt.datetime.split(' ')[1] || appt.datetime}</span>
                       </div>
                     </div>
+                    {appt.sync_status && (
+                      <p className={`text-xs font-semibold ${appt.sync_status === 'needs_attention' ? 'text-red-700' : 'text-amber-800'}`}>
+                        {appt.sync_status === 'needs_attention' ? 'Requiere revisión de sincronización' : 'Pendiente de sincronización'}
+                      </p>
+                    )}
 
                     <div className="text-xs text-slate-600 bg-slate-50 p-2 rounded-lg border border-slate-100">
                       <strong className="text-slate-800">Motivo:</strong> {appt.reason}
@@ -175,7 +195,8 @@ export const AppointmentsView = () => {
                     </div>
 
                     {/* Action buttons to transition status */}
-                    <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-1">
+                    {canManageAppointments(userRole) && !appt.sync_status && (
+                      <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-1">
                       {col.status === 'PROGRAMADA' && (
                         <button
                           onClick={() => handleStatusChange(appt.id, 'EN_ESPERA')}
@@ -186,10 +207,20 @@ export const AppointmentsView = () => {
                         </button>
                       )}
 
+                      {col.status === 'SOLICITADA' && (
+                        <button
+                          onClick={() => handleStatusChange(appt.id, 'PROGRAMADA')}
+                          className="w-full text-xs font-semibold text-sky-800 bg-sky-100 hover:bg-sky-200 py-1.5 px-2 rounded-lg flex items-center justify-center space-x-1 transition-colors"
+                        >
+                          <span>Confirmar reserva</span>
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+
                       {col.status === 'EN_ESPERA' && (
                         <button
                           onClick={() => handleStatusChange(appt.id, 'EN_BOX')}
-                          className="w-full text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 py-1.5 px-2 rounded-lg flex items-center justify-center space-x-1 transition-colors shadow-xs"
+                          className="w-full text-xs font-semibold text-white bg-vet-600 hover:bg-vet-700 py-1.5 px-2 rounded-lg flex items-center justify-center space-x-1 transition-colors shadow-xs"
                         >
                           <span>Pasar a Box Médico</span>
                           <ArrowRight className="w-3.5 h-3.5" />
@@ -199,9 +230,9 @@ export const AppointmentsView = () => {
                       {col.status === 'EN_BOX' && (
                         <button
                           onClick={() => handleStatusChange(appt.id, 'COMPLETADA')}
-                          className="w-full text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-emerald-100 hover:text-emerald-800 py-1.5 px-2 rounded-lg flex items-center justify-center space-x-1 transition-colors"
+                          className="w-full text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-vet-100 hover:text-vet-800 py-1.5 px-2 rounded-lg flex items-center justify-center space-x-1 transition-colors"
                         >
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                          <CheckCircle2 className="w-3.5 h-3.5 text-green-600" />
                           <span>Finalizar Consulta</span>
                         </button>
                       )}
@@ -215,7 +246,8 @@ export const AppointmentsView = () => {
                           <XCircle className="w-3.5 h-3.5" />
                         </button>
                       )}
-                    </div>
+                      </div>
+                    )}
                   </div>
                 ))}
 
@@ -233,8 +265,8 @@ export const AppointmentsView = () => {
       {/* Modal: Agendar Cita */}
       {showModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full border border-emerald-100 my-8 overflow-hidden animate-in fade-in">
-            <div className="bg-gradient-to-r from-emerald-800 to-emerald-600 px-6 py-4 flex items-center justify-between text-white">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full border border-vet-100 my-8 overflow-hidden animate-in fade-in">
+            <div className="bg-gradient-to-r from-vet-800 to-vet-600 px-6 py-4 flex items-center justify-between text-white">
               <h3 className="font-bold text-lg">Agendar Nueva Cita</h3>
               <button onClick={() => setShowModal(false)} className="text-white/80 hover:text-white text-sm font-semibold">
                 Cerrar
@@ -244,7 +276,7 @@ export const AppointmentsView = () => {
             <form onSubmit={handleCreateAppointment} className="p-6 space-y-4 text-xs">
               <div>
                 <label className="font-semibold text-slate-700 flex items-center space-x-1">
-                  <User className="w-3.5 h-3.5 text-emerald-600" />
+                  <User className="w-3.5 h-3.5 text-vet-600" />
                   <span>Paciente / Mascota *</span>
                 </label>
                 <select
@@ -343,7 +375,7 @@ export const AppointmentsView = () => {
                 </button>
                 <button
                   type="submit"
-                  className="bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2.5 rounded-xl text-sm font-semibold shadow-md shadow-emerald-600/20"
+                  className="bg-vet-600 hover:bg-vet-700 text-white px-5 py-2.5 rounded-xl text-sm font-semibold shadow-md shadow-vet-600/20"
                 >
                   Confirmar Cita
                 </button>

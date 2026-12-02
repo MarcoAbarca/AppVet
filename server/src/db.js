@@ -2,21 +2,24 @@ import Database from 'better-sqlite3';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
+import { initPreventiveCareSchema } from './preventiveCare.js';
+import { initTutorPortalSchema } from './tutorPortal.js';
+import { initMobileSyncSchema } from './mobileSync.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const dataDir = path.join(__dirname, '..', 'data');
+export const dataDir = path.join(__dirname, '..', 'data');
 if (!fs.existsSync(dataDir)) {
   fs.mkdirSync(dataDir, { recursive: true });
 }
 
-const uploadsDir = path.join(__dirname, '..', 'uploads');
+export const uploadsDir = path.join(__dirname, '..', 'uploads');
 if (!fs.existsSync(uploadsDir)) {
   fs.mkdirSync(uploadsDir, { recursive: true });
 }
 
-const dbPath = path.join(dataDir, 'vet_database.sqlite');
+export const dbPath = path.join(dataDir, 'vet_database.sqlite');
 const db = new Database(dbPath);
 
 // Enable WAL mode for performance and concurrent reads
@@ -176,7 +179,68 @@ export function initDatabase() {
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY(patient_id) REFERENCES patients(id) ON DELETE CASCADE
     );
+
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      username TEXT NOT NULL UNIQUE,
+      role TEXT NOT NULL CHECK(role IN ('ADMIN', 'VET', 'TECH', 'RECEPTION')),
+      active INTEGER DEFAULT 1,
+      pin_hash TEXT,
+      password_hash TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS paired_devices (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      device_name TEXT NOT NULL,
+      device_token_hash TEXT NOT NULL UNIQUE,
+      paired_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      last_seen_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      revoked INTEGER DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS pairing_tokens (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      token_hash TEXT NOT NULL UNIQUE,
+      created_by_user_id INTEGER,
+      expires_at DATETIME NOT NULL,
+      used INTEGER DEFAULT 0,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS audit_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER,
+      user_name TEXT,
+      user_role TEXT,
+      action TEXT NOT NULL,
+      entity TEXT,
+      entity_id TEXT,
+      details TEXT,
+      ip_address TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
   `);
+
+  initPreventiveCareSchema(db);
+  initMobileSyncSchema(db);
+  initTutorPortalSchema(db);
+
+  // Seed default users if users table is empty (independently of clinical data)
+  const userCount = db.prepare('SELECT COUNT(*) as count FROM users').get().count;
+  if (userCount === 0) {
+    const insertUser = db.prepare(`
+      INSERT INTO users (name, username, role, active)
+      VALUES (?, ?, ?, 1)
+    `);
+    insertUser.run('Marco Abarca (Tester)', 'admin', 'ADMIN');
+    insertUser.run('Dr. Pablo Rivas', 'vet', 'VET');
+    insertUser.run('Dra. Yanara Guzmán', 'yguzman', 'VET');
+    insertUser.run('Dr. Mirko', 'mirko', 'VET');
+    insertUser.run('Téc. Lucas Silva', 'tech', 'TECH');
+    insertUser.run('Camila Rojas', 'recepcion', 'RECEPTION');
+  }
 
   // Seed sample data if database is empty
   const count = db.prepare('SELECT COUNT(*) as cnt FROM tutors').get().cnt;

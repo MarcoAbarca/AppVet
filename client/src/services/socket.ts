@@ -1,5 +1,7 @@
 // Servicio de WebSocket para sincronización bidireccional en tiempo real entre PC y Móvil
 // Diseñado con prevención activa de fugas de memoria (listeners limpios y reconexión segura)
+import { authStorage } from './api';
+import { getServerApiOrigin } from '../utils/serverConnection';
 
 type SocketEventHandler = (data: unknown) => void;
 
@@ -8,16 +10,25 @@ class SocketService {
   private listeners: Map<string, Set<SocketEventHandler>> = new Map();
   private reconnectTimer: number | null = null;
   private isConnected = false;
+  private manualDisconnect = false;
 
   connect() {
+    const token = authStorage.getToken();
+    if (!token) {
+      return;
+    }
+    this.manualDisconnect = false;
+
     if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
       return;
     }
 
-    // Determine host: if on mobile accessing PC IP, connect to port 4000 of that same host
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const host = window.location.hostname || 'localhost';
-    const wsUrl = `${protocol}//${host}:4000`;
+    // Connect through Vite /ws proxy (works on localhost, LAN Wi-Fi, and external port-forwarding tunnels)
+    const serverOrigin = getServerApiOrigin();
+    const target = serverOrigin ? new URL(serverOrigin) : window.location;
+    const protocol = target.protocol === 'https:' ? 'wss:' : 'ws:';
+    const host = target.host || 'localhost:5173';
+    const wsUrl = `${protocol}//${host}/ws?token=${encodeURIComponent(token)}`;
 
     try {
       this.ws = new WebSocket(wsUrl);
@@ -42,10 +53,21 @@ class SocketService {
         }
       };
 
-      this.ws.onclose = () => {
+      this.ws.onclose = (event) => {
         this.isConnected = false;
         this.emitLocal('CONNECTION_STATUS', { connected: false });
-        this.scheduleReconnect();
+        if (event.code === 4001 || event.code === 4003) {
+          // Token inválido o dispositivo revocado
+          if (event.code === 4003) {
+            authStorage.clearDeviceToken();
+          }
+          authStorage.clearToken();
+          window.dispatchEvent(new CustomEvent('vet:unauthorized'));
+          return;
+        }
+        if (!this.manualDisconnect) {
+          this.scheduleReconnect();
+        }
       };
 
       this.ws.onerror = () => {
@@ -58,8 +80,27 @@ class SocketService {
     }
   }
 
+  disconnect() {
+    this.manualDisconnect = true;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.ws) {
+      this.ws.close();
+      this.ws = null;
+    }
+    this.isConnected = false;
+    this.emitLocal('CONNECTION_STATUS', { connected: false });
+  }
+
+  reconnectWithAuth() {
+    this.disconnect();
+    this.connect();
+  }
+
   private scheduleReconnect() {
-    if (this.reconnectTimer) return;
+    if (this.reconnectTimer || this.manualDisconnect || !authStorage.getToken()) return;
     this.reconnectTimer = window.setTimeout(() => {
       this.reconnectTimer = null;
       this.connect();

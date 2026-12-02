@@ -1,20 +1,20 @@
 @import "tailwindcss";
 
-@layer base {
-  :root {
-    --vet-50: #ecfdf5;
-    --vet-100: #d1fae5;
-    --vet-200: #a7f3d0;
-    --vet-300: #6ee7b7;
-    --vet-400: #34d399;
-    --vet-500: #10b981;
-    --vet-600: #059669;
-    --vet-700: #047857;
-    --vet-800: #065f46;
-    --vet-900: #064e3b;
-    --vet-950: #022c22;
-  }
+@theme {
+  --color-vet-50: #f0f9ff;
+  --color-vet-100: #e0f2fe;
+  --color-vet-200: #bae6fd;
+  --color-vet-300: #7dd3fc;
+  --color-vet-400: #38bdf8;
+  --color-vet-500: #0ea5e9;
+  --color-vet-600: #0369a1;
+  --color-vet-700: #075985;
+  --color-vet-800: #0c4a6e;
+  --color-vet-900: #082f49;
+  --color-vet-950: #061d35;
+}
 
+@layer base {
   body {
     background-color: #f8fafc;
     color: #1e293b;

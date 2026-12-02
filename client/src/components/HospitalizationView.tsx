@@ -5,9 +5,11 @@ import {
   AlertCircle, User, Activity
 } from 'lucide-react';
 import { api } from '../services/api';
-import type { HospitalizationStay, Patient } from '../types';
+import { canAdmitOrDischargeHospital } from '../config/permissions';
+import { clearZeroForEditing, restoreNumericDefault } from '../utils/numericInput';
+import type { HospitalizationStay, Patient, UserRole } from '../types';
 
-export const HospitalizationView = () => {
+export const HospitalizationView = ({ userRole }: { userRole: UserRole }) => {
   const [stays, setStays] = useState<HospitalizationStay[]>([]);
   const [patients, setPatients] = useState<Patient[]>([]);
   const [loading, setLoading] = useState(false);
@@ -16,6 +18,8 @@ export const HospitalizationView = () => {
   const [showNewStayModal, setShowNewStayModal] = useState(false);
   const [showLogModal, setShowLogModal] = useState(false);
   const [activeStayId, setActiveStayId] = useState<number | null>(null);
+  const [logError, setLogError] = useState('');
+  const [logMessage, setLogMessage] = useState('');
 
   // New Stay Form
   const [newStayData, setNewStayData] = useState({
@@ -27,12 +31,12 @@ export const HospitalizationView = () => {
 
   // New Clinical Log Form
   const [logData, setLogData] = useState({
-    temperature: 38.5,
-    heart_rate: 110,
+    temperature: '',
+    heart_rate: '',
     medication_administered: '',
-    food_water_intake: 'Aceptó agua a voluntad, dieta blanda rechazada',
+    food_water_intake: '',
     notes: '',
-    vet_or_tech_name: 'Enfermería Vet',
+    vet_or_tech_name: '',
   });
 
   const loadData = useCallback(async () => {
@@ -53,6 +57,12 @@ export const HospitalizationView = () => {
 
   useEffect(() => {
     loadData();
+  }, [loadData]);
+
+  useEffect(() => {
+    const handleMobileSync = () => void loadData();
+    window.addEventListener('appvet:mobile-sync-complete', handleMobileSync);
+    return () => window.removeEventListener('appvet:mobile-sync-complete', handleMobileSync);
   }, [loadData]);
 
   const handleCreateStay = async (e: FormEvent) => {
@@ -80,30 +90,45 @@ export const HospitalizationView = () => {
   const handleAddLog = async (e: FormEvent) => {
     e.preventDefault();
     if (!activeStayId) return;
+    const hasClinicalEntry = [
+      logData.temperature,
+      logData.heart_rate,
+      logData.medication_administered,
+      logData.food_water_intake,
+      logData.notes,
+    ].some((value) => value.trim() !== '');
+    if (!hasClinicalEntry) {
+      setLogError('Ingresa al menos un signo, tratamiento, ingesta o nota observada.');
+      return;
+    }
 
     try {
-      await api.addHospitalizationLog(activeStayId, {
-        temperature: Number(logData.temperature),
-        heart_rate: Number(logData.heart_rate),
-        medication_administered: logData.medication_administered,
-        food_water_intake: logData.food_water_intake,
-        notes: logData.notes,
-        vet_or_tech_name: logData.vet_or_tech_name,
+      setLogError('');
+      const savedLog = await api.addHospitalizationLog(activeStayId, {
+        temperature: logData.temperature ? Number(logData.temperature) : null,
+        heart_rate: logData.heart_rate ? Number(logData.heart_rate) : null,
+        medication_administered: logData.medication_administered.trim(),
+        food_water_intake: logData.food_water_intake.trim(),
+        notes: logData.notes.trim(),
+        vet_or_tech_name: logData.vet_or_tech_name.trim(),
       });
 
       setShowLogModal(false);
       setActiveStayId(null);
+      setLogMessage(savedLog.sync_status === 'pending'
+        ? 'Control cifrado en el dispositivo; queda pendiente de sincronización.'
+        : 'Control hospitalario guardado.');
       setLogData({
-        temperature: 38.5,
-        heart_rate: 110,
+        temperature: '',
+        heart_rate: '',
         medication_administered: '',
-        food_water_intake: 'Aceptó agua a voluntad, dieta blanda rechazada',
+        food_water_intake: '',
         notes: '',
-        vet_or_tech_name: 'Enfermería Vet',
+        vet_or_tech_name: '',
       });
       await loadData();
     } catch (err) {
-      alert((err as Error).message);
+      setLogError(err instanceof Error ? err.message : 'No se pudo guardar el control.');
     }
   };
 
@@ -132,14 +157,22 @@ export const HospitalizationView = () => {
           </p>
         </div>
 
-        <button
-          onClick={() => setShowNewStayModal(true)}
-          className="flex items-center space-x-2 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-xl text-sm font-semibold shadow-md shadow-emerald-600/20 transition-colors"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Ingresar Paciente</span>
-        </button>
+        {canAdmitOrDischargeHospital(userRole) && (
+          <button
+            onClick={() => setShowNewStayModal(true)}
+            className="flex items-center space-x-2 bg-vet-600 hover:bg-vet-700 text-white px-4 py-2.5 rounded-xl text-sm font-semibold shadow-md shadow-vet-600/20 transition-colors"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Ingresar Paciente</span>
+          </button>
+        )}
       </div>
+
+      {logMessage && (
+        <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">
+          {logMessage}
+        </p>
+      )}
 
       {/* Hospitalization Board */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -157,15 +190,15 @@ export const HospitalizationView = () => {
             return (
               <div 
                 key={stay.id} 
-                className="bg-white rounded-2xl border-2 border-emerald-100 shadow-sm overflow-hidden flex flex-col justify-between hover:border-emerald-300 transition-all"
+                className="bg-white rounded-2xl border-2 border-vet-100 shadow-sm overflow-hidden flex flex-col justify-between hover:border-vet-300 transition-all"
               >
                 {/* Cage Header */}
-                <div className="bg-gradient-to-r from-emerald-800 to-emerald-600 p-4 text-white flex items-center justify-between">
+                <div className="bg-gradient-to-r from-vet-800 to-vet-600 p-4 text-white flex items-center justify-between">
                   <div className="flex items-center space-x-2.5">
-                    <Bed className="w-5 h-5 text-emerald-200" />
+                    <Bed className="w-5 h-5 text-vet-200" />
                     <div>
                       <h3 className="font-bold text-base">{stay.cage_number}</h3>
-                      <p className="text-[11px] text-emerald-100">Ingreso: {new Date(stay.entry_date).toLocaleDateString('es-CL')}</p>
+                      <p className="text-[11px] text-vet-100">Ingreso: {new Date(stay.entry_date).toLocaleDateString('es-CL')}</p>
                     </div>
                   </div>
                   <span className="bg-white/20 text-white text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider">
@@ -209,7 +242,7 @@ export const HospitalizationView = () => {
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between">
                           <span className="flex items-center space-x-1 text-slate-600">
-                            <Thermometer className="w-3.5 h-3.5 text-emerald-600" />
+                            <Thermometer className="w-3.5 h-3.5 text-vet-600" />
                             <span>Temperatura:</span>
                           </span>
                           <strong className="text-slate-800 font-bold">{latestLog.temperature} °C</strong>
@@ -222,7 +255,7 @@ export const HospitalizationView = () => {
                           <strong className="text-slate-800 font-bold">{latestLog.heart_rate} lpm</strong>
                         </div>
                         {latestLog.medication_administered && (
-                          <div className="text-[11px] pt-1 text-emerald-800 bg-emerald-50 p-1.5 rounded border border-emerald-100">
+                          <div className="text-[11px] pt-1 text-vet-800 bg-vet-50 p-1.5 rounded border border-vet-100">
                             <strong>Fármaco:</strong> {latestLog.medication_administered}
                           </div>
                         )}
@@ -242,18 +275,20 @@ export const HospitalizationView = () => {
                       setActiveStayId(stay.id);
                       setShowLogModal(true);
                     }}
-                    className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold py-2 px-3 rounded-xl transition-colors flex items-center justify-center space-x-1 shadow-xs"
+                    className="flex-1 bg-vet-600 hover:bg-vet-700 text-white text-xs font-bold py-2 px-3 rounded-xl transition-colors flex items-center justify-center space-x-1 shadow-xs"
                   >
                     <Activity className="w-3.5 h-3.5" />
                     <span>+ Registrar Control</span>
                   </button>
 
-                  <button
-                    onClick={() => handleDischarge(stay.id, stay.patient_name || 'paciente')}
-                    className="bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-semibold py-2 px-3 rounded-xl transition-colors"
-                  >
-                    Dar Alta
-                  </button>
+                  {canAdmitOrDischargeHospital(userRole) && (
+                    <button
+                      onClick={() => handleDischarge(stay.id, stay.patient_name || 'paciente')}
+                      className="bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-semibold py-2 px-3 rounded-xl transition-colors"
+                    >
+                      Dar Alta
+                    </button>
+                  )}
                 </div>
               </div>
             );
@@ -264,24 +299,26 @@ export const HospitalizationView = () => {
       {/* Modal: Registrar Signos & Fármacos Horarios */}
       {showLogModal && activeStayId && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-emerald-100 my-8 overflow-hidden animate-in fade-in">
-            <div className="bg-gradient-to-r from-emerald-800 to-emerald-600 px-6 py-4 flex items-center justify-between text-white">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-vet-100 my-8 overflow-hidden animate-in fade-in">
+            <div className="bg-gradient-to-r from-vet-800 to-vet-600 px-6 py-4 flex items-center justify-between text-white">
               <h3 className="font-bold text-lg">Registrar Signos & Dosis</h3>
-              <button onClick={() => setShowLogModal(false)} className="text-white/80 hover:text-white text-sm font-semibold">
+              <button onClick={() => setShowLogModal(false)} className="min-h-12 px-2 text-white/90 hover:text-white text-sm font-semibold">
                 Cerrar
               </button>
             </div>
 
             <form onSubmit={handleAddLog} className="p-6 space-y-4 text-xs">
+              {logError && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{logError}</p>}
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="font-semibold text-slate-700">Temperatura (°C)</label>
                   <input
                     type="number"
                     step="0.1"
-                    required
                     value={logData.temperature}
-                    onChange={(e) => setLogData({ ...logData, temperature: parseFloat(e.target.value) || 0 })}
+                    onFocus={() => setLogData((current) => ({ ...current, temperature: clearZeroForEditing(current.temperature) }))}
+                    onBlur={() => setLogData((current) => ({ ...current, temperature: restoreNumericDefault(current.temperature, '') }))}
+                    onChange={(e) => setLogData((current) => ({ ...current, temperature: e.target.value }))}
                     className="w-full mt-1 px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-bold text-slate-800"
                   />
                 </div>
@@ -289,9 +326,10 @@ export const HospitalizationView = () => {
                   <label className="font-semibold text-slate-700">Frec. Cardíaca (lpm)</label>
                   <input
                     type="number"
-                    required
                     value={logData.heart_rate}
-                    onChange={(e) => setLogData({ ...logData, heart_rate: parseInt(e.target.value) || 0 })}
+                    onFocus={() => setLogData((current) => ({ ...current, heart_rate: clearZeroForEditing(current.heart_rate) }))}
+                    onBlur={() => setLogData((current) => ({ ...current, heart_rate: restoreNumericDefault(current.heart_rate, '') }))}
+                    onChange={(e) => setLogData((current) => ({ ...current, heart_rate: e.target.value }))}
                     className="w-full mt-1 px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-bold text-slate-800"
                   />
                 </div>
@@ -304,7 +342,7 @@ export const HospitalizationView = () => {
                   placeholder="Ej. Ampicilina 20mg/kg IV + Tramadol 2mg/kg SC"
                   value={logData.medication_administered}
                   onChange={(e) => setLogData({ ...logData, medication_administered: e.target.value })}
-                  className="w-full mt-1 px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-semibold text-emerald-800"
+                  className="w-full mt-1 px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-semibold text-vet-800"
                 />
               </div>
 
@@ -349,7 +387,7 @@ export const HospitalizationView = () => {
                 </button>
                 <button
                   type="submit"
-                  className="bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2.5 rounded-xl text-sm font-semibold shadow-md shadow-emerald-600/20"
+                  className="bg-vet-600 hover:bg-vet-700 text-white px-5 py-2.5 rounded-xl text-sm font-semibold shadow-md shadow-vet-600/20"
                 >
                   Guardar Control
                 </button>
@@ -362,8 +400,8 @@ export const HospitalizationView = () => {
       {/* Modal: Ingresar a Hospitalización */}
       {showNewStayModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full border border-emerald-100 my-8 overflow-hidden animate-in fade-in">
-            <div className="bg-gradient-to-r from-emerald-800 to-emerald-600 px-6 py-4 flex items-center justify-between text-white">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full border border-vet-100 my-8 overflow-hidden animate-in fade-in">
+            <div className="bg-gradient-to-r from-vet-800 to-vet-600 px-6 py-4 flex items-center justify-between text-white">
               <h3 className="font-bold text-lg">Ingreso a Hospitalización</h3>
               <button onClick={() => setShowNewStayModal(false)} className="text-white/80 hover:text-white text-sm font-semibold">
                 Cerrar
@@ -373,7 +411,7 @@ export const HospitalizationView = () => {
             <form onSubmit={handleCreateStay} className="p-6 space-y-4 text-xs">
               <div>
                 <label className="font-semibold text-slate-700 flex items-center space-x-1">
-                  <User className="w-3.5 h-3.5 text-emerald-600" />
+                  <User className="w-3.5 h-3.5 text-vet-600" />
                   <span>Paciente a Internar *</span>
                 </label>
                 <select
@@ -436,7 +474,7 @@ export const HospitalizationView = () => {
                 </button>
                 <button
                   type="submit"
-                  className="bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2.5 rounded-xl text-sm font-semibold shadow-md shadow-emerald-600/20"
+                  className="bg-vet-600 hover:bg-vet-700 text-white px-5 py-2.5 rounded-xl text-sm font-semibold shadow-md shadow-vet-600/20"
                 >
                   Ingresar Paciente
                 </button>

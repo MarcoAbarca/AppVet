@@ -1,10 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { 
-  Camera, Bed, Phone, CheckCircle2, 
-  Smartphone, Upload, RefreshCw
-} from 'lucide-react';
+import { Camera, Bed, Phone, CheckCircle2, Upload, RefreshCw } from 'lucide-react';
 import { api } from '../services/api';
-import { APP_CONFIG } from '../config/brand';
 import type { Patient, HospitalizationStay } from '../types';
 
 export const MobileAssistantView: React.FC = () => {
@@ -12,6 +8,9 @@ export const MobileAssistantView: React.FC = () => {
   const [stays, setStays] = useState<HospitalizationStay[]>([]);
   const [loading, setLoading] = useState(false);
   const [activeTab, setActiveTab] = useState<'camara' | 'ronda' | 'pacientes'>('camara');
+  const [loadError, setLoadError] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [actionMessage, setActionMessage] = useState('');
 
   // Camera upload state
   const [selectedPatientId, setSelectedPatientId] = useState<number>(0);
@@ -21,9 +20,20 @@ export const MobileAssistantView: React.FC = () => {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadSuccess, setUploadSuccess] = useState(false);
+  const [uploadMessage, setUploadMessage] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [activeLogStayId, setActiveLogStayId] = useState<number | null>(null);
+  const [savingLog, setSavingLog] = useState(false);
+  const [logData, setLogData] = useState({
+    temperature: '',
+    heart_rate: '',
+    medication_administered: '',
+    food_water_intake: '',
+    notes: '',
+  });
 
   const loadData = useCallback(async () => {
+    setLoadError('');
     try {
       setLoading(true);
       const [pts, hsp] = await Promise.all([
@@ -32,9 +42,11 @@ export const MobileAssistantView: React.FC = () => {
       ]);
       setPatients(pts);
       setStays(hsp);
-      setSelectedPatientId((curr) => (curr === 0 && pts.length > 0 ? pts[0].id : curr));
+      setSelectedPatientId((curr) => (
+        pts.some((patient) => patient.id === curr) ? curr : pts[0]?.id ?? 0
+      ));
     } catch (e) {
-      console.error(e);
+      setLoadError(e instanceof Error ? e.message : 'No se pudieron cargar los datos móviles.');
     } finally {
       setLoading(false);
     }
@@ -44,119 +56,190 @@ export const MobileAssistantView: React.FC = () => {
     loadData();
   }, [loadData]);
 
+  useEffect(() => {
+    const handleMobileSync = () => void loadData();
+    window.addEventListener('appvet:mobile-sync-complete', handleMobileSync);
+    return () => window.removeEventListener('appvet:mobile-sync-complete', handleMobileSync);
+  }, [loadData]);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+      }
+    };
+  }, [previewUrl]);
+
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
       const file = e.target.files[0];
       setSelectedFile(file);
-      setPreviewUrl(URL.createObjectURL(file));
+      setPreviewUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return URL.createObjectURL(file);
+      });
       setUploadSuccess(false);
+      setUploadMessage('');
+      setActionError('');
     }
   };
 
   const handleUploadPhoto = async () => {
     if (!selectedPatientId || !selectedFile) {
-      alert('Por favor selecciona una mascota y toma o sube una foto.');
+      setActionError('Selecciona un paciente y toma o elige una foto antes de continuar.');
       return;
     }
 
     try {
+      setActionError('');
+      setActionMessage('');
       setUploading(true);
-      await api.uploadPatientPhoto(selectedPatientId, selectedFile, photoCategory, photoDescription);
+      const result = await api.uploadPatientPhoto(
+        selectedPatientId,
+        selectedFile,
+        photoCategory,
+        photoDescription
+      );
       setUploadSuccess(true);
+      setUploadMessage(result.status === 'pending'
+        ? 'Foto cifrada y guardada en la cola. Se enviará al recuperar la conexión.'
+        : 'Foto enviada al servidor de la clínica.');
       setSelectedFile(null);
       setPreviewUrl(null);
       setPhotoDescription('');
       if (fileInputRef.current) fileInputRef.current.value = '';
     } catch (err) {
-      alert((err as Error).message);
+      setActionError(err instanceof Error ? err.message : 'No se pudo guardar la foto.');
     } finally {
       setUploading(false);
     }
   };
 
-  const handleQuickMedLog = async (stayId: number, medText: string) => {
+  const handleSaveRound = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!activeLogStayId) return;
+    if (!Object.values(logData).some((value) => value.trim() !== '')) {
+      setActionError('Ingresa al menos un signo, tratamiento, ingesta o nota observada.');
+      return;
+    }
+
     try {
-      await api.addHospitalizationLog(stayId, {
-        medication_administered: medText || 'Tratamiento horario aplicado en ronda',
-        temperature: 38.5,
-        vet_or_tech_name: 'Móvil / Ronda',
+      setActionError('');
+      setActionMessage('');
+      setSavingLog(true);
+      const result = await api.addHospitalizationLog(activeLogStayId, {
+        temperature: logData.temperature ? Number(logData.temperature) : null,
+        heart_rate: logData.heart_rate ? Number(logData.heart_rate) : null,
+        medication_administered: logData.medication_administered.trim(),
+        food_water_intake: logData.food_water_intake.trim(),
+        notes: logData.notes.trim(),
       });
-      alert('¡Dosis registrada en tiempo real en la pantalla del PC!');
+      setActionMessage(result.sync_status === 'pending'
+        ? 'Control cifrado y guardado en la cola para sincronizar.'
+        : 'Control guardado en la ficha de hospitalización.');
+      setActiveLogStayId(null);
+      setLogData({
+        temperature: '',
+        heart_rate: '',
+        medication_administered: '',
+        food_water_intake: '',
+        notes: '',
+      });
       await loadData();
     } catch (err) {
-      alert((err as Error).message);
+      setActionError(err instanceof Error ? err.message : 'No se pudo guardar el control.');
+    } finally {
+      setSavingLog(false);
     }
   };
 
   return (
-    <div className="max-w-md mx-auto min-h-screen bg-slate-50 flex flex-col justify-between pb-8">
-      {/* Mobile App Header */}
-      <div className="bg-gradient-to-r from-emerald-800 to-emerald-600 px-5 py-4 text-white shadow-md sticky top-0 z-30">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center space-x-2">
-            <Smartphone className="w-5 h-5 text-emerald-200" />
-            <div>
-              <h2 className="font-bold text-base tracking-tight">{APP_CONFIG.appName} Móvil</h2>
-              <p className="text-[10px] text-emerald-100">Asistente Clínico Operativo en LAN</p>
-            </div>
-          </div>
-          <button onClick={loadData} className="p-1 rounded-full hover:bg-white/10">
-            <RefreshCw className={`w-4 h-4 text-emerald-100 ${loading ? 'animate-spin' : ''}`} />
-          </button>
+    <div className="space-y-4 pb-4">
+      <header className="flex items-center justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-bold text-slate-900">Ingreso rápido</h2>
+          <p className="mt-1 text-sm text-slate-600">Fotos clínicas y controles de ronda.</p>
         </div>
+        <button
+          type="button"
+          onClick={() => void loadData()}
+          disabled={loading}
+          aria-label="Actualizar datos móviles"
+          className="inline-flex min-h-12 min-w-12 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+        >
+          <RefreshCw className={`h-5 w-5 ${loading ? 'animate-spin' : ''}`} />
+        </button>
+      </header>
 
-        {/* Mobile Subtabs */}
-        <div className="grid grid-cols-3 gap-1 mt-3 bg-emerald-950/30 p-1 rounded-xl text-xs font-semibold">
+      <nav aria-label="Acciones rápidas" className="grid grid-cols-3 gap-1 rounded-xl border border-slate-200 bg-white p-1 text-sm font-semibold">
           <button
+            type="button"
             onClick={() => setActiveTab('camara')}
-            className={`py-1.5 rounded-lg text-center transition-all ${
-              activeTab === 'camara' ? 'bg-white text-emerald-900 shadow-xs' : 'text-emerald-100 hover:text-white'
+            aria-current={activeTab === 'camara' ? 'page' : undefined}
+            className={`min-h-12 rounded-lg px-2 text-center ${
+              activeTab === 'camara' ? 'bg-vet-50 text-vet-900' : 'text-slate-600 hover:bg-slate-100'
             }`}
           >
             Cámara
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('ronda')}
-            className={`py-1.5 rounded-lg text-center transition-all ${
-              activeTab === 'ronda' ? 'bg-white text-emerald-900 shadow-xs' : 'text-emerald-100 hover:text-white'
+            aria-current={activeTab === 'ronda' ? 'page' : undefined}
+            className={`min-h-12 rounded-lg px-2 text-center ${
+              activeTab === 'ronda' ? 'bg-vet-50 text-vet-900' : 'text-slate-600 hover:bg-slate-100'
             }`}
           >
             Ronda ({stays.length})
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('pacientes')}
-            className={`py-1.5 rounded-lg text-center transition-all ${
-              activeTab === 'pacientes' ? 'bg-white text-emerald-900 shadow-xs' : 'text-emerald-100 hover:text-white'
+            aria-current={activeTab === 'pacientes' ? 'page' : undefined}
+            className={`min-h-12 rounded-lg px-2 text-center ${
+              activeTab === 'pacientes' ? 'bg-vet-50 text-vet-900' : 'text-slate-600 hover:bg-slate-100'
             }`}
           >
             Fichas ({patients.length})
           </button>
+      </nav>
+
+      {loadError && (
+        <div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+          <span>{loadError}</span>
+          <button type="button" onClick={() => void loadData()} className="min-h-12 shrink-0 rounded-lg border border-red-300 bg-white px-3 font-semibold">
+            Reintentar
+          </button>
         </div>
-      </div>
+      )}
+      {actionError && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">{actionError}</p>}
+      {actionMessage && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">{actionMessage}</p>}
 
       {/* Main Content */}
-      <div className="p-4 flex-1 space-y-4">
+      <div className="space-y-4">
         {/* TAB 1: CÁMARA MÉDICA DIRECTA */}
         {activeTab === 'camara' && (
           <div className="space-y-4 animate-in fade-in">
             <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs space-y-3">
               <h3 className="font-bold text-slate-800 text-sm flex items-center space-x-2">
-                <Camera className="w-4 h-4 text-emerald-600" />
+                <Camera className="w-4 h-4 text-vet-600" />
                 <span>Captura de Imagen Clínica al PC</span>
               </h3>
-              <p className="text-xs text-slate-500">
-                Toma una foto de una herida, examen o cirugía; se transferirá en directo a la ficha del paciente en tu PC.
+              <p className="text-sm text-slate-600">
+                Adjunta una imagen a la ficha del paciente. Sin conexión, quedará cifrada en el dispositivo para sincronizar después.
               </p>
 
               <div>
-                <label className="text-xs font-semibold text-slate-700 block mb-1">
+                <label className="text-sm font-semibold text-slate-800 block mb-1">
                   Selecciona Paciente:
                 </label>
                 <select
                   value={selectedPatientId}
                   onChange={(e) => setSelectedPatientId(Number(e.target.value))}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium"
+                  disabled={patients.length === 0}
+                  className="min-h-12 w-full px-3 bg-white border border-slate-300 rounded-xl text-sm font-medium"
                 >
+                  {patients.length === 0 && <option value={0}>No hay pacientes disponibles</option>}
                   {patients.map(p => (
                     <option key={p.id} value={p.id}>
                       {p.name} ({p.species} - Tutor: {p.tutor_name})
@@ -166,18 +249,18 @@ export const MobileAssistantView: React.FC = () => {
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-slate-700 block mb-1">
+                <label className="text-sm font-semibold text-slate-800 block mb-1">
                   Categoría de la Foto:
                 </label>
-                <div className="grid grid-cols-2 gap-2 text-xs">
+                <div className="grid grid-cols-2 gap-2 text-sm">
                   {['EVOLUCION', 'EXAMEN', 'CIRUGIA', 'GENERAL'].map((cat) => (
                     <button
                       key={cat}
                       type="button"
                       onClick={() => setPhotoCategory(cat)}
-                      className={`py-1.5 px-2 rounded-lg font-semibold border text-[11px] transition-colors ${
+                      className={`min-h-12 px-2 rounded-lg font-semibold border text-xs transition-colors ${
                         photoCategory === cat
-                          ? 'bg-emerald-600 text-white border-emerald-600'
+                          ? 'bg-vet-600 text-white border-vet-600'
                           : 'bg-white border-slate-200 text-slate-600'
                       }`}
                     >
@@ -201,12 +284,12 @@ export const MobileAssistantView: React.FC = () => {
               {!previewUrl ? (
                 <label
                   htmlFor="cameraInput"
-                  className="flex flex-col items-center justify-center p-6 border-2 border-dashed border-emerald-300 rounded-2xl bg-emerald-50/50 hover:bg-emerald-50 cursor-pointer transition-colors text-center space-y-2"
+                  className="flex min-h-40 flex-col items-center justify-center p-6 border-2 border-dashed border-vet-300 rounded-2xl bg-vet-50/50 hover:bg-vet-50 cursor-pointer text-center space-y-2"
                 >
-                  <div className="w-12 h-12 rounded-full bg-emerald-600 text-white flex items-center justify-center shadow-md shadow-emerald-600/30">
+                  <div className="w-12 h-12 rounded-full bg-vet-600 text-white flex items-center justify-center shadow-md shadow-vet-600/30">
                     <Camera className="w-6 h-6" />
                   </div>
-                  <span className="font-bold text-emerald-800 text-sm">Abrir Cámara o Galería</span>
+                  <span className="font-bold text-vet-800 text-sm">Abrir Cámara o Galería</span>
                   <span className="text-[11px] text-slate-500">Toca aquí para disparar la cámara del teléfono</span>
                 </label>
               ) : (
@@ -218,7 +301,8 @@ export const MobileAssistantView: React.FC = () => {
                         setSelectedFile(null);
                         setPreviewUrl(null);
                       }}
-                      className="absolute top-2 right-2 bg-black/60 text-white text-xs px-2 py-1 rounded-md"
+                      type="button"
+                      className="absolute top-2 right-2 min-h-12 bg-black/70 text-white text-sm px-3 rounded-md"
                     >
                       Cambiar
                     </button>
@@ -229,13 +313,14 @@ export const MobileAssistantView: React.FC = () => {
                     placeholder="Descripción o nota rápida (opcional)..."
                     value={photoDescription}
                     onChange={(e) => setPhotoDescription(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                    className="min-h-12 w-full px-3 bg-white border border-slate-300 rounded-xl text-sm"
                   />
 
                   <button
                     onClick={handleUploadPhoto}
                     disabled={uploading}
-                    className="w-full bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold py-3 rounded-xl text-sm flex items-center justify-center space-x-2 shadow-md shadow-emerald-600/20"
+                    type="button"
+                    className="min-h-12 w-full bg-vet-700 hover:bg-vet-800 disabled:opacity-50 text-white font-bold rounded-xl text-sm flex items-center justify-center space-x-2"
                   >
                     <Upload className="w-4 h-4" />
                     <span>{uploading ? 'Enviando al PC...' : 'Enviar Foto al PC Ahora'}</span>
@@ -244,9 +329,9 @@ export const MobileAssistantView: React.FC = () => {
               )}
 
               {uploadSuccess && (
-                <div className="bg-emerald-100 text-emerald-800 p-3 rounded-xl text-xs font-semibold flex items-center space-x-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
-                  <span>¡Foto subida con éxito! Ya se visualiza en la pantalla de tu PC.</span>
+                <div className="bg-green-100 text-green-800 p-3 rounded-xl text-xs font-semibold flex items-center space-x-2">
+                  <CheckCircle2 className="w-4 h-4 text-green-600 flex-shrink-0" />
+                  <span>{uploadMessage}</span>
                 </div>
               )}
             </div>
@@ -265,12 +350,12 @@ export const MobileAssistantView: React.FC = () => {
               <div key={stay.id} className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-3">
                 <div className="flex items-start justify-between">
                   <div className="flex items-center space-x-2.5">
-                    <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-800 flex items-center justify-center font-bold text-sm">
-                      <Bed className="w-5 h-5 text-emerald-700" />
+                    <div className="w-9 h-9 rounded-xl bg-vet-100 text-vet-800 flex items-center justify-center font-bold text-sm">
+                      <Bed className="w-5 h-5 text-vet-700" />
                     </div>
                     <div>
                       <h4 className="font-bold text-slate-800 text-base">{stay.patient_name}</h4>
-                      <span className="text-[11px] text-emerald-700 font-semibold">{stay.cage_number}</span>
+                      <span className="text-[11px] text-vet-700 font-semibold">{stay.cage_number}</span>
                     </div>
                   </div>
                   <span className="text-[10px] bg-slate-100 text-slate-600 px-2 py-0.5 rounded font-medium">
@@ -283,34 +368,88 @@ export const MobileAssistantView: React.FC = () => {
                   {stay.reason}
                 </div>
 
-                {/* Quick actions for nursing / rounds */}
-                <div className="grid grid-cols-2 gap-2 pt-1">
-                  <button
-                    onClick={() => handleQuickMedLog(stay.id, 'Antibiótico / Analgésico administrado según indicación')}
-                    className="bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 py-2 px-2 rounded-xl text-[11px] font-bold flex items-center justify-center space-x-1"
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>Marcar Dosis</span>
-                  </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActionError('');
+                    setActiveLogStayId((current) => current === stay.id ? null : stay.id);
+                    setLogData({
+                      temperature: '',
+                      heart_rate: '',
+                      medication_administered: '',
+                      food_water_intake: '',
+                      notes: '',
+                    });
+                  }}
+                  className="min-h-12 w-full rounded-xl border border-vet-300 bg-vet-50 px-4 text-sm font-semibold text-vet-900 hover:bg-vet-100"
+                >
+                  {activeLogStayId === stay.id ? 'Cerrar control' : 'Registrar control observado'}
+                </button>
 
-                  <button
-                    onClick={() => {
-                      const temp = prompt('Ingresa la Temperatura actual (°C):', '38.5');
-                      if (temp) {
-                        api.addHospitalizationLog(stay.id, {
-                          temperature: parseFloat(temp),
-                          notes: 'Control rápido tomado desde el móvil a pie de jaula',
-                        }).then(() => {
-                          alert('Temperatura actualizada en el PC');
-                          loadData();
-                        });
-                      }
-                    }}
-                    className="bg-slate-100 hover:bg-slate-200 text-slate-700 py-2 px-2 rounded-xl text-[11px] font-semibold flex items-center justify-center space-x-1"
-                  >
-                    <span>Medir T°</span>
-                  </button>
-                </div>
+                {activeLogStayId === stay.id && (
+                  <form onSubmit={handleSaveRound} className="space-y-3 border-t border-slate-200 pt-3">
+                    <div className="grid grid-cols-2 gap-3">
+                      <label className="text-sm font-semibold text-slate-800">
+                        Temperatura (°C)
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          min="0"
+                          step="0.1"
+                          value={logData.temperature}
+                          onChange={(event) => setLogData((current) => ({ ...current, temperature: event.target.value }))}
+                          className="mt-1 min-h-12 w-full rounded-lg border border-slate-300 px-3 text-base"
+                        />
+                      </label>
+                      <label className="text-sm font-semibold text-slate-800">
+                        Frecuencia cardíaca
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min="0"
+                          step="1"
+                          value={logData.heart_rate}
+                          onChange={(event) => setLogData((current) => ({ ...current, heart_rate: event.target.value }))}
+                          className="mt-1 min-h-12 w-full rounded-lg border border-slate-300 px-3 text-base"
+                        />
+                      </label>
+                    </div>
+                    <label className="block text-sm font-semibold text-slate-800">
+                      Tratamiento o dosis efectivamente administrada
+                      <input
+                        type="text"
+                        value={logData.medication_administered}
+                        onChange={(event) => setLogData((current) => ({ ...current, medication_administered: event.target.value }))}
+                        className="mt-1 min-h-12 w-full rounded-lg border border-slate-300 px-3 text-base"
+                      />
+                    </label>
+                    <label className="block text-sm font-semibold text-slate-800">
+                      Ingesta observada
+                      <input
+                        type="text"
+                        value={logData.food_water_intake}
+                        onChange={(event) => setLogData((current) => ({ ...current, food_water_intake: event.target.value }))}
+                        className="mt-1 min-h-12 w-full rounded-lg border border-slate-300 px-3 text-base"
+                      />
+                    </label>
+                    <label className="block text-sm font-semibold text-slate-800">
+                      Notas de evolución
+                      <textarea
+                        rows={2}
+                        value={logData.notes}
+                        onChange={(event) => setLogData((current) => ({ ...current, notes: event.target.value }))}
+                        className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-base"
+                      />
+                    </label>
+                    <button
+                      type="submit"
+                      disabled={savingLog}
+                      className="min-h-12 w-full rounded-xl bg-vet-700 px-4 text-sm font-semibold text-white hover:bg-vet-800 disabled:opacity-60"
+                    >
+                      {savingLog ? 'Guardando…' : 'Guardar control'}
+                    </button>
+                  </form>
+                )}
               </div>
             ))}
 
@@ -329,7 +468,7 @@ export const MobileAssistantView: React.FC = () => {
               <div key={p.id} className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-2">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center space-x-2.5">
-                    <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-bold text-sm">
+                    <div className="w-9 h-9 rounded-xl bg-vet-600 text-white flex items-center justify-center font-bold text-sm">
                       {p.name.charAt(0)}
                     </div>
                     <div>
@@ -339,9 +478,9 @@ export const MobileAssistantView: React.FC = () => {
                   </div>
                   <a
                     href={`tel:${p.tutor_phone}`}
-                    className="flex items-center space-x-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 px-3 py-1.5 rounded-xl text-xs font-bold"
+                    className="flex items-center space-x-1 bg-vet-50 hover:bg-vet-100 text-vet-800 border border-vet-200 px-3 py-1.5 rounded-xl text-xs font-bold"
                   >
-                    <Phone className="w-3.5 h-3.5 text-emerald-600" />
+                    <Phone className="w-3.5 h-3.5 text-vet-600" />
                     <span>Llamar</span>
                   </a>
                 </div>
