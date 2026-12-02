@@ -16,13 +16,9 @@ const previewTutor: PortalTutor = {
 
 const previewPatient: PortalPatient = {
   id: 1,
-  tutor_id: previewTutor.id,
   name: 'Milo',
   species: 'Perro',
   breed: 'Mestizo',
-  sex: 'Macho',
-  birth_date: '2021-04-12',
-  weight_kg: 12.4,
   allergies: 'Sin alergias conocidas',
 };
 
@@ -52,7 +48,6 @@ const previewPatientDetails: Record<number, PortalPatientDetail> = {
       medication_name: 'Antiparasitario de ejemplo',
       dose: '1 comprimido',
       instructions: 'Dato ficticio de demostración.',
-      created_at: '2026-11-10',
     }],
     preventiveCare: [{
       id: 1,

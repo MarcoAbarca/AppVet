@@ -14,6 +14,11 @@ import {
   TutorPortalNotFoundError,
   TutorPortalRateLimitError,
 } from '../src/tutorPortal.js';
+import {
+  projectTutorAppointment,
+  projectTutorPatientDetail,
+  projectTutorPatientSummary,
+} from '../src/tutorPortalResponse.js';
 
 function createPortalDatabase() {
   const database = new Database(':memory:');
@@ -191,4 +196,109 @@ test('does not send access codes for missing or ambiguous tutor emails', () => {
   } finally {
     database.close();
   }
+});
+
+test('projects tutor portal responses to the fields displayed in the portal', () => {
+  assert.deepEqual(projectTutorPatientSummary({
+    id: 10,
+    tutor_id: 1,
+    name: 'Mascota Demo',
+    species: 'Perro',
+    breed: 'Mestizo',
+    notes: 'Nota interna',
+  }), {
+    id: 10,
+    name: 'Mascota Demo',
+    species: 'Perro',
+    breed: 'Mestizo',
+  });
+
+  assert.deepEqual(projectTutorPatientDetail({
+    patient: {
+      id: 10,
+      tutor_id: 1,
+      name: 'Mascota Demo',
+      species: 'Perro',
+      breed: 'Mestizo',
+      allergies: 'Polen',
+      notes: 'Nota interna',
+    },
+    records: [{
+      id: 20,
+      date: '2026-12-01',
+      reason: 'Control',
+      subjective: 'Antecedente privado',
+      objective_weight: 10,
+      assessment: 'Estable',
+      plan: 'Control anual',
+      vet_name: 'Dra. Demo',
+    }],
+    prescriptions: [{
+      id: 30,
+      medication_name: 'Medicamento',
+      dose: '1 comprimido',
+      frequency_hours: 12,
+      duration_days: 5,
+      instructions: 'Con alimento',
+    }],
+    preventiveCare: [{
+      id: 40,
+      type: 'VACUNA',
+      name: 'Vacuna',
+      performed_date: '2026-11-01',
+      next_due_date: '2027-11-01',
+      due_status: 'PENDIENTE',
+      notes: 'Nota interna',
+      vet_name: 'Dra. Demo',
+    }],
+  }), {
+    patient: {
+      id: 10,
+      name: 'Mascota Demo',
+      species: 'Perro',
+      breed: 'Mestizo',
+      allergies: 'Polen',
+    },
+    records: [{
+      id: 20,
+      date: '2026-12-01',
+      reason: 'Control',
+      assessment: 'Estable',
+      plan: 'Control anual',
+      vet_name: 'Dra. Demo',
+    }],
+    prescriptions: [{
+      id: 30,
+      medication_name: 'Medicamento',
+      dose: '1 comprimido',
+      instructions: 'Con alimento',
+    }],
+    preventiveCare: [{
+      id: 40,
+      type: 'VACUNA',
+      name: 'Vacuna',
+      performed_date: '2026-11-01',
+      next_due_date: '2027-11-01',
+      due_status: 'PENDIENTE',
+    }],
+  });
+
+  assert.deepEqual(projectTutorAppointment({
+    id: 50,
+    patient_id: 10,
+    tutor_id: 1,
+    datetime: '2026-12-08 10:30',
+    reason: 'Control',
+    status: 'SOLICITADA',
+    patient_name: 'Mascota Demo',
+    tutor_phone: '+56900000000',
+    notes: 'Interno',
+  }), {
+    id: 50,
+    patient_id: 10,
+    datetime: '2026-12-08 10:30',
+    reason: 'Control',
+    status: 'SOLICITADA',
+    patient_name: 'Mascota Demo',
+  });
 });

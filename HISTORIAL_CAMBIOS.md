@@ -59,6 +59,36 @@ Registro cronológico para que futuros agentes entiendan qué se modificó, dón
 - El APK actualizado pesa 28.7 MB y `apksigner verify` confirma firma válida (esquema v2). SHA-256 actual: `723BFD536460D293DE111F9AB09F1F6C4042A7D7733E3B4611AEAE561499E21C`.
 - Aunque el usuario conectó el teléfono, `adb devices` desde este entorno no lo muestra todavía; no se pudo instalar ni observar el flujo directamente.
 
+### 2026-12-02 — Modelo de despliegue PC/nube en evaluación
+
+- El usuario está considerando comprar un dominio y alojar API/datos en la nube para que el PC deje de ser el servidor.
+- El dominio sería la entrada a la web; PC y Android funcionarían como clientes. La base no debe exponerse ni recibir conexiones directas desde los clientes: el acceso debe pasar por una API segura.
+- Es una alternativa por evaluar, no una decisión aprobada ni un cambio implementado. Antes de comprar, desplegar o empaquetar, comparar servidor local y nube, y definir clínica única o multi-clínica, autenticación, TLS, respaldos, disponibilidad sin Internet y conexión con Android.
+
+### 2026-12-02 — Revisión de documentación
+
+- README ahora indica instalar dependencias antes de ejecutar el lanzador; la lectura de los scripts confirma que `START_HERE.bat` contiene el inicio de ambos servicios y que `start.bat` lo delega.
+- Se corrigió la frase de la APK: ADB no detectó un teléfono durante la última validación; no se afirma que el usuario no lo haya conectado.
+- Se revisó el benchmark contra las páginas oficiales enlazadas y se limitó la tabla a funciones que esas páginas anuncian. No es una prueba independiente.
+- Se comprobaron los enlaces Markdown internos de los 16 archivos de documentación; todos resuelven. La APK local conserva el SHA-256 registrado arriba.
+
+### 2026-12-02 — Propuesta para el sitio público y el portal de tutores
+
+- El usuario propone evaluar un sitio bajo el dominio para información, descarga del instalador y acceso al portal de tutores.
+- Es una propuesta, no una arquitectura aprobada. Para acceso remoto, el portal requeriría una API accesible por HTTPS; no debe depender de exponer la base ni el PC local a Internet.
+
+### 2026-12-02 — Alcance propuesto del portal de tutores
+
+- Se documentó una propuesta de piloto enfocada en consulta simple, registros disponibles, solicitudes de hora claras y avisos opcionales; funciones como compartir con terceros, chat y reserva automática quedan para validar.
+- Se registraron límites de la revisión de foros: muestra anecdótica, mayoritariamente en inglés, y lectura directa de Reddit bloqueada en este entorno.
+- Al contrastar la propuesta con el código se observó que la API de detalle devuelve campos que la pantalla no muestra (incluye notas del paciente y campos subjetivos/objetivos). Reducir la respuesta a los campos autorizados antes de publicar el portal.
+- Documento: `docs/goals/portal-tutores.md`. No se implementaron cambios funcionales en esta tarea.
+
+### 2026-12-02 — Minimización de datos del portal de tutores
+
+- Se restringieron las respuestas de mascotas, detalle clínico y citas a los campos utilizados en la interfaz; se excluyeron notas internas y campos clínicos/administrativos no mostrados.
+- Se alinearon los tipos del cliente y se añadieron pruebas para verificar que campos adicionales no se filtren en las proyecciones de respuesta.
+
 ## Referencia Git al crear este registro
 
 - El historial visible tenía el commit `aa31f2f` (`first commit`, 2026-12-01).

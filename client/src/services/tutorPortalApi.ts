@@ -9,13 +9,9 @@ export interface PortalTutor {
 
 export interface PortalPatient {
   id: number;
-  tutor_id: number;
   name: string;
   species: string;
   breed?: string;
-  sex?: string;
-  birth_date?: string;
-  weight_kg: number;
   allergies?: string;
 }
 
@@ -29,7 +25,7 @@ export interface PortalAppointment {
 }
 
 export interface PortalPatientDetail {
-  patient: PortalPatient & { notes?: string };
+  patient: PortalPatient;
   records: Array<{
     id: number;
     date: string;
@@ -43,7 +39,6 @@ export interface PortalPatientDetail {
     medication_name: string;
     dose: string;
     instructions?: string;
-    created_at: string;
   }>;
   preventiveCare: Array<{
     id: number;

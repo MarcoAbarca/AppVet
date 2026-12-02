@@ -1,14 +1,14 @@
 # Benchmark de gestión veterinaria
 
-Resumen de funciones anunciadas públicamente por proveedores. Es una referencia de producto, no una prueba independiente; la disponibilidad puede depender del país o plan.
+Resumen de funciones anunciadas en las páginas oficiales consultadas el 2026-12-02. Es una referencia de producto, no una prueba independiente; la disponibilidad puede depender del país o plan.
 
 | Proveedor | Funciones anunciadas relevantes | Fuente |
 | --- | --- | --- |
-| ACVet | Fichas, vacunas, recetas, agenda/reservas, recordatorios, hospitalización, inventario, ventas y métricas. | [ACVet](https://www.acvet.app/) |
-| Wirevet | Facturación SII, reservas/pagos, app de tutores, hospitalización, cirugía, laboratorio, imagenología y multisucursal. | [Wirevet](https://www.wirevet.cl/) · [Hospitales](https://www.wirevet.cl/software-hospital-veterinario) · [App tutores](https://www.wirevet.cl/apps-tutores) |
-| GVET | Agenda, sala de espera, ficha, ventas, recordatorios, app de tutores, telemedicina, IA y multisucursal. | [GVET](https://g.vet/es/) |
-| OkVet | Historia clínica, agenda, notificaciones, ventas/inventario, hospitalización y app para clientes. | [OkVet](https://okvet.co/) |
-| Provet | Presupuestos, pagos, comunicación, informes y asistencia clínica con IA. | [Provet](https://provet.com/) |
+| ACVet | Ficha clínica, agenda y reservas, registro de vacunas, recordatorios por WhatsApp y correo, hospitalización, inventario, ventas y métricas. | [ACVet](https://www.acvet.app/) |
+| Wirevet | Ficha clínica, agenda, recordatorios por WhatsApp y facturación electrónica SII; sus páginas de hospital y tutores también describen hospitalización, cirugía, laboratorio, imagenología, multisucursal y app para tutores. | [Wirevet](https://www.wirevet.cl/) · [Hospitales](https://www.wirevet.cl/software-hospital-veterinario) · [App tutores](https://www.wirevet.cl/apps-tutores) |
+| GVET | Agenda y sala de espera, historia clínica, ventas, caja e inventario, recordatorios por WhatsApp o correo, app de tutores, telemedicina, asistente de IA y facturación electrónica según país. | [GVET](https://g.vet/es/) |
+| OkVet | Historias clínicas, gestión de clientes y mascotas, agenda, comunicación y notificaciones, ventas e inventario. | [OkVet](https://okvet.co/) |
+| Provet | Sistema de gestión clínica, reservas en línea, pagos, mensajería, informes, planes de salud, hojas de tratamiento para hospitalizados y funciones de IA. | [Provet](https://provet.com/) |
 
 ## Implicaciones para AppVet
 

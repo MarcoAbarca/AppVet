@@ -5,19 +5,24 @@ Aplicación veterinaria en desarrollo: cliente React/Vite, API Express, SQLite y
 ## Inicio rápido en Windows
 
 1. Instala Node.js y npm.
-2. Desde la raíz, ejecuta `start.bat`.
-3. Abre <http://localhost:5173>.
+2. Desde la raíz del repositorio, instala las dependencias:
 
-El lanzador inicia el backend en `4000` y el frontend en `5173`. También puedes iniciar ambos manualmente:
+   ```powershell
+   npm.cmd ci --prefix server
+   npm.cmd ci --prefix client
+   ```
+
+3. Ejecuta `START_HERE.bat` desde la raíz. `start.bat` es un acceso alternativo que lo invoca.
+4. Abre <http://localhost:5173>.
+
+El lanzador abre el backend en `4000` y el frontend en `5173`. Después de instalar las dependencias, también puedes iniciarlos manualmente en terminales separadas:
 
 ```powershell
-npm.cmd ci --prefix server
-npm.cmd ci --prefix client
 npm.cmd run server
 npm.cmd run client
 ```
 
-Los comandos manuales del servidor y el cliente deben ejecutarse en terminales separadas. Si PowerShell bloquea `npm.ps1`, usa `npm.cmd`.
+Si PowerShell bloquea `npm.ps1`, usa `npm.cmd`.
 
 ## Portal de tutores
 
@@ -30,7 +35,7 @@ Los comandos manuales del servidor y el cliente deben ejecutarse en terminales s
 
 La app conserva el ingreso rápido y agrega navegación a pacientes/fichas, agenda, preventiva y hospitalización. El trabajo offline está integrado en el código: snapshots, cola de operaciones y fotos se cifran con AES-GCM y Android Keystore; las escrituras tienen IDs idempotentes. SOAP no se guarda offline y los cambios pendientes deben revisarse cuando el servidor los rechaza.
 
-**APK debug generada:** `client/android/app/build/outputs/apk/debug/app-debug.apk` (paquete `cl.appvet.mobile`, target API 37). Está firmada con la clave debug de Android; sirve para pruebas, no para publicar. La firma y los metadatos se verificaron, pero aún no se instaló ni probó en un teléfono porque no hay un dispositivo conectado. Validar QR, roles, offline y cámara con datos sintéticos.
+**APK debug generada:** `client/android/app/build/outputs/apk/debug/app-debug.apk` (paquete `cl.appvet.mobile`, target API 37). Está firmada con la clave debug de Android; sirve para pruebas, no para publicar. La firma y los metadatos se verificaron, pero `adb devices` no detectó un dispositivo durante la última validación; por eso esta versión no se ha instalado ni probado en un teléfono. Validar QR, roles, offline y cámara con datos sintéticos.
 
 Con Android SDK API 37 y Java compatibles instalados:
 

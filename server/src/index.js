@@ -42,6 +42,11 @@ import {
   TutorPortalNotFoundError,
   TutorPortalRateLimitError,
 } from './tutorPortal.js';
+import {
+  projectTutorAppointment,
+  projectTutorPatientDetail,
+  projectTutorPatientSummary,
+} from './tutorPortalResponse.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -244,10 +249,10 @@ app.get('/api/portal/me', authenticateTutor, (req, res) => {
 
 app.get('/api/portal/patients', authenticateTutor, (req, res) => {
   const patients = db.prepare(`
-    SELECT id, tutor_id, name, species, breed, sex, birth_date, weight_kg, allergies, photo_url
+    SELECT id, name, species, breed
     FROM patients WHERE tutor_id = ? ORDER BY name
   `).all(req.tutor.id);
-  res.json(patients);
+  res.json(patients.map(projectTutorPatientSummary));
 });
 
 app.get('/api/portal/patients/:id', authenticateTutor, (req, res) => {
@@ -257,20 +262,17 @@ app.get('/api/portal/patients/:id', authenticateTutor, (req, res) => {
   }
 
   const patient = db.prepare(`
-    SELECT id, tutor_id, name, species, breed, sex, birth_date, weight_kg, allergies, notes, photo_url
+    SELECT id, name, species, breed, allergies
     FROM patients WHERE id = ? AND tutor_id = ?
   `).get(patientId, req.tutor.id);
   if (!patient) return res.status(404).json({ error: 'Paciente no encontrado.' });
 
   const records = db.prepare(`
-    SELECT id, patient_id, date, reason, subjective, objective_weight, objective_temp,
-      objective_heart_rate, objective_respiratory_rate, objective_mucous_membranes,
-      objective_general_exam, assessment, plan, vet_name, created_at
+    SELECT id, date, reason, assessment, plan, vet_name
     FROM medical_records WHERE patient_id = ? ORDER BY date DESC
   `).all(patientId);
   const prescriptions = db.prepare(`
-    SELECT id, medical_record_id, patient_id, medication_name, dose, frequency_hours,
-      duration_days, instructions, is_retained, created_at
+    SELECT id, medication_name, dose, instructions
     FROM prescriptions WHERE patient_id = ? ORDER BY created_at DESC
   `).all(patientId);
   const preventiveCare = db.prepare(`
@@ -279,19 +281,18 @@ app.get('/api/portal/patients/:id', authenticateTutor, (req, res) => {
     ORDER BY pcr.performed_date DESC, pcr.id DESC
   `).all(patientId).map(formatPreventiveCareRecord);
 
-  res.json({ patient, records, prescriptions, preventiveCare });
+  res.json(projectTutorPatientDetail({ patient, records, prescriptions, preventiveCare }));
 });
 
 app.get('/api/portal/appointments', authenticateTutor, (req, res) => {
   const appointments = db.prepare(`
-    SELECT a.id, a.patient_id, a.tutor_id, a.datetime, a.duration_minutes, a.reason,
-      a.vet_name, a.status, a.created_at, p.name AS patient_name
+    SELECT a.id, a.patient_id, a.datetime, a.reason, a.status, p.name AS patient_name
     FROM appointments a
     LEFT JOIN patients p ON p.id = a.patient_id
     WHERE a.tutor_id = ?
     ORDER BY a.datetime DESC
   `).all(req.tutor.id);
-  res.json(appointments);
+  res.json(appointments.map(projectTutorAppointment));
 });
 
 app.post('/api/portal/appointments', authenticateTutor, (req, res) => {
@@ -303,7 +304,7 @@ app.post('/api/portal/appointments', authenticateTutor, (req, res) => {
       reason: req.body?.reason,
     });
     broadcast('APPOINTMENT_UPDATED', appointment);
-    res.status(201).json(appointment);
+    res.status(201).json(projectTutorAppointment(appointment));
   } catch (error) {
     if (error instanceof TutorPortalInputError) return res.status(400).json({ error: error.message });
     if (error instanceof TutorPortalNotFoundError) return res.status(404).json({ error: error.message });
